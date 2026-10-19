@@ -1,0 +1,303 @@
+// Package engine runs go-librespot's playback daemon inside the process and
+// exposes it through typed methods and event channels.
+package engine
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/devgianlu/go-librespot/daemon"
+
+	"github.com/tenebraemiles/tenebraefy/internal/model"
+)
+
+// ErrStopped is returned by requests made after the daemon has exited.
+var ErrStopped = errors.New("playback engine stopped")
+
+// libraryPageSize is how many playlists are requested per page. The daemon
+// fetches the whole library for every page, so pages are large.
+const libraryPageSize = 1000
+
+type Options struct {
+	// ConfigDir holds the persistent state, including stored credentials.
+	ConfigDir string
+	// CacheDir holds the encrypted audio file cache.
+	CacheDir   string
+	DeviceName string
+	Log        *slog.Logger
+}
+
+type Engine struct {
+	app    *daemon.App
+	bridge *bridge
+	cancel context.CancelFunc
+
+	done chan struct{}
+	err  error // written once before done is closed
+}
+
+func New(opts Options) (*Engine, error) {
+	if err := os.MkdirAll(opts.ConfigDir, 0o700); err != nil {
+		return nil, fmt.Errorf("creating config directory: %w", err)
+	}
+
+	cfg := &daemon.Config{
+		DeviceName:       opts.DeviceName,
+		DeviceType:       "computer",
+		AudioBackend:     "pulseaudio",
+		AudioDevice:      "default",
+		MixerControlName: "Master",
+		Bitrate:          320,
+		VolumeSteps:      100,
+		InitialVolume:    100,
+		SkipDebounce:     600 * time.Millisecond,
+		ImageSize:        "default",
+	}
+	cfg.Metadata.Enabled = true
+	cfg.Metadata.MaxTracks = 5000
+	cfg.Cache.Enabled = true
+	cfg.Cache.Dir = opts.CacheDir // the daemon adds an "audio" subdirectory
+	cfg.Cache.SizeLimit = 1 << 30
+	cfg.Credentials.Type = "device_auth"
+
+	store := &fileStateStore{path: statePath(opts.ConfigDir)}
+	if err := ensureDeviceId(store); err != nil {
+		return nil, err
+	}
+
+	b := newBridge()
+	app, err := daemon.New(&daemon.Options{
+		Logger:     newLogger(opts.Log),
+		Config:     cfg,
+		StateStore: store,
+		APIServer:  b,
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	return &Engine{app: app, bridge: b, done: make(chan struct{})}, nil
+}
+
+func statePath(configDir string) string {
+	return filepath.Join(configDir, "state.json")
+}
+
+// ensureDeviceId stores a random device ID if there is none yet. The daemon
+// would generate one itself, but from an unseeded PRNG, so every installation
+// would get the same ID and collide in Spotify Connect.
+func ensureDeviceId(store *fileStateStore) error {
+	state, err := store.Load()
+	if err != nil {
+		return err
+	}
+	if state.DeviceId != "" {
+		return nil
+	}
+
+	id := make([]byte, 20)
+	if _, err := rand.Read(id); err != nil {
+		return err
+	}
+	state.DeviceId = hex.EncodeToString(id)
+	return store.Save(state)
+}
+
+// ForgetCredentials removes the stored login from configDir so that the next
+// engine asks the user to log in again. The engine using configDir must be
+// closed first, or it may write the credentials back.
+func ForgetCredentials(configDir string) error {
+	store := &fileStateStore{path: statePath(configDir)}
+	state, err := store.Load()
+	if err != nil {
+		return err
+	}
+	state.Credentials.Username = ""
+	state.Credentials.Data = nil
+	return store.Save(state)
+}
+
+// Start logs in and runs the daemon in the background. Without stored
+// credentials it starts a device authorization flow, whose code arrives on
+// AuthCodes.
+func (e *Engine) Start() {
+	ctx, cancel := context.WithCancel(context.Background())
+	e.cancel = cancel
+
+	go func() {
+		e.err = e.app.Run(ctx)
+		close(e.done)
+	}()
+}
+
+// Close stops the daemon and waits for it to exit.
+func (e *Engine) Close() {
+	if e.cancel == nil {
+		return
+	}
+	e.cancel()
+
+	select {
+	case <-e.done:
+	case <-time.After(5 * time.Second):
+	}
+}
+
+// Events delivers player events. Events may be dropped if they are not
+// consumed fast enough.
+func (e *Engine) Events() <-chan *daemon.ApiEvent {
+	return e.bridge.events
+}
+
+// AuthCodes delivers the device authorization code to show the user, then nil
+// once the code is no longer usable.
+func (e *Engine) AuthCodes() <-chan *daemon.ApiDeviceAuth {
+	return e.bridge.authCode
+}
+
+// Done is closed when the daemon exits; Err then reports why.
+func (e *Engine) Done() <-chan struct{} {
+	return e.done
+}
+
+func (e *Engine) Err() error {
+	return e.err
+}
+
+func (e *Engine) call(ctx context.Context, typ daemon.ApiRequestType, data any) (any, error) {
+	req, wait := daemon.NewApiRequest(typ, data)
+
+	select {
+	case e.bridge.requests <- req:
+	case <-e.done:
+		return nil, ErrStopped
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+
+	return wait(ctx)
+}
+
+func (e *Engine) Status(ctx context.Context) (*daemon.ApiStatus, error) {
+	resp, err := e.call(ctx, daemon.ApiRequestTypeStatus, nil)
+	if err != nil {
+		return nil, err
+	}
+	return resp.(*daemon.ApiStatus), nil
+}
+
+// Play starts playing uri, which may be a track or a context such as a
+// playlist. For a context, skipTo selects the track to start from.
+func (e *Engine) Play(ctx context.Context, uri, skipTo string) error {
+	_, err := e.call(ctx, daemon.ApiRequestTypePlay, daemon.ApiPlay{Uri: uri, SkipToUri: skipTo})
+	return err
+}
+
+func (e *Engine) PlayPause(ctx context.Context) error {
+	_, err := e.call(ctx, daemon.ApiRequestTypePlayPause, nil)
+	return err
+}
+
+func (e *Engine) Next(ctx context.Context) error {
+	_, err := e.call(ctx, daemon.ApiRequestTypeNext, daemon.ApiNext{})
+	return err
+}
+
+func (e *Engine) Prev(ctx context.Context) error {
+	_, err := e.call(ctx, daemon.ApiRequestTypePrev, nil)
+	return err
+}
+
+func (e *Engine) Seek(ctx context.Context, positionMs int64) error {
+	_, err := e.call(ctx, daemon.ApiRequestTypeSeek, daemon.ApiSeek{Position: positionMs})
+	return err
+}
+
+// SetVolume sets the volume from 0 to 100.
+func (e *Engine) SetVolume(ctx context.Context, volume int) error {
+	_, err := e.call(ctx, daemon.ApiRequestTypeSetVolume, daemon.ApiSetVolume{Volume: int32(volume)})
+	return err
+}
+
+// Token returns a Web API access token for the logged-in account.
+func (e *Engine) Token(ctx context.Context) (string, error) {
+	resp, err := e.call(ctx, daemon.ApiRequestTypeToken, nil)
+	if err != nil {
+		return "", err
+	}
+	return resp.(*daemon.ApiToken).Token, nil
+}
+
+// Playlists lists every playlist in the user's library.
+func (e *Engine) Playlists(ctx context.Context) ([]model.Playlist, error) {
+	var playlists []model.Playlist
+	for offset := 0; ; offset += libraryPageSize {
+		resp, err := e.call(ctx, daemon.ApiRequestTypeLibraryPlaylists,
+			daemon.ApiRequestDataLibraryPlaylists{Offset: offset, Limit: libraryPageSize})
+		if err != nil {
+			return nil, err
+		}
+
+		page := resp.(*daemon.ApiLibraryPlaylists)
+		for _, p := range page.Items {
+			playlists = append(playlists, model.Playlist{
+				URI:    p.Uri,
+				Name:   p.Name,
+				Owner:  p.OwnerUsername,
+				Length: int(p.Length),
+			})
+		}
+
+		if len(page.Items) == 0 || offset+len(page.Items) >= page.Total {
+			return playlists, nil
+		}
+	}
+}
+
+// ContextTracks lists the tracks of a context such as a playlist, an album or
+// Liked Songs. The daemon resolves metadata in the background, so complete is
+// false until every track has it; call again to get the rest.
+func (e *Engine) ContextTracks(ctx context.Context, uri string) (tracks []model.Track, complete bool, err error) {
+	resp, err := e.call(ctx, daemon.ApiRequestTypeContextTracks, daemon.ApiRequestDataContextTracks{Uri: uri})
+	if err != nil {
+		return nil, false, err
+	}
+
+	listing := resp.(*daemon.ApiContextTracks)
+	tracks = make([]model.Track, 0, len(listing.Tracks))
+	for _, item := range listing.Tracks {
+		if item.Track == nil {
+			tracks = append(tracks, model.Track{URI: item.Uri})
+			continue
+		}
+		tracks = append(tracks, TrackFromApi(item.Track))
+	}
+
+	return tracks, listing.Ready && listing.Cached == listing.Length, nil
+}
+
+// LikedSongsURI is the context URI of a user's Liked Songs.
+func LikedSongsURI(username string) string {
+	return "spotify:user:" + username + ":collection"
+}
+
+func TrackFromApi(t *daemon.ApiTrack) model.Track {
+	track := model.Track{
+		URI:        t.Uri,
+		Name:       t.Name,
+		Artists:    t.ArtistNames,
+		Album:      t.AlbumName,
+		DurationMs: t.Duration,
+	}
+	if t.AlbumCoverUrl != nil {
+		track.CoverURL = *t.AlbumCoverUrl
+	}
+	return track
+}
