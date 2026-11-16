@@ -12,6 +12,7 @@ and the interface uses the [MIQT](https://github.com/mappu/miqt) Qt bindings.
 - Play/pause, previous/next, seek, volume, and cover art
 - Shuffle, and a Playing Now panel listing what plays next in the actual
   play order; double-click a track there to jump to it
+- Stream quality setting (96, 160 or 320 kbps) under **File → Settings**
 - Shows up as a Spotify Connect device, so the official apps can control it
 
 ## Requirements
@@ -40,7 +41,8 @@ builds are fast.
 
 On first run, your browser opens a Spotify pairing page and the app shows the
 same link with a code. Approve it there, and the library loads. The
-credentials are stored in `~/.config/tenebraefy/state.json` (mode 0600). Use
+credentials are stored in `~/.config/tenebraefy/state.json` (mode 0600), and
+your settings in `~/.config/tenebraefy/settings.json`. Use
 **Account → Log out** to forget them. Encrypted audio is cached in
 `~/.cache/tenebraefy/audio` (up to 1 GB).
 
@@ -53,4 +55,5 @@ credentials are stored in `~/.config/tenebraefy/state.json` (mode 0600). Use
 | `internal/webapi` | Spotify Web API client for search, using the session's token |
 | `internal/ui` | Qt Widgets window, library view, now-playing bar, and Playing Now panel |
 | `internal/model` | Track and playlist types shared by the packages |
+| `internal/settings` | User preferences |
 | `third_party/go-librespot` | Patched go-librespot |

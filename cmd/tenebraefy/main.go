@@ -10,6 +10,7 @@ import (
 	qt "github.com/mappu/miqt/qt6"
 
 	"github.com/tenebraemiles/tenebraefy/internal/engine"
+	"github.com/tenebraemiles/tenebraefy/internal/settings"
 	"github.com/tenebraemiles/tenebraefy/internal/ui"
 )
 
@@ -40,10 +41,15 @@ func main() {
 		Log:       log,
 		ConfigDir: configDir,
 		NewEngine: func() (*engine.Engine, error) {
+			prefs, err := settings.Load(configDir)
+			if err != nil {
+				log.Warn("using default settings", "error", err)
+			}
 			return engine.New(engine.Options{
 				ConfigDir:  configDir,
 				CacheDir:   cacheDir,
 				DeviceName: "tenebraefy",
+				Bitrate:    prefs.Bitrate,
 				Log:        log,
 			})
 		},

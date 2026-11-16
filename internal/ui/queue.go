@@ -2,8 +2,10 @@ package ui
 
 import (
 	"context"
+	"errors"
 	"time"
 
+	"github.com/devgianlu/go-librespot/daemon"
 	qt "github.com/mappu/miqt/qt6"
 	"github.com/mappu/miqt/qt6/mainthread"
 
@@ -100,9 +102,12 @@ func (q *queuePanel) fetch() {
 				if q.gen != gen || q.w.engine != e {
 					return true
 				}
-				if err != nil {
+				switch {
+				case errors.Is(err, daemon.ErrNoSession):
+					// Not logged in yet; logging in refreshes the panel.
+				case err != nil:
 					q.w.log.Warn("loading play queue", "error", err)
-				} else {
+				default:
 					q.show(queue)
 				}
 				return false

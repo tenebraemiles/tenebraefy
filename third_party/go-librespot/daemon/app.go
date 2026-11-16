@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	librespot "github.com/devgianlu/go-librespot"
@@ -64,6 +65,11 @@ type App struct {
 	// and an external controller can set it while there is none.
 	volume *uint32
 
+	// bitrate is the preferred stream bitrate. It starts as cfg.Bitrate and
+	// can be changed while running, so it is read on the loader lane and
+	// written on the player loop.
+	bitrate atomic.Int32
+
 	closed bool
 }
 
@@ -97,6 +103,7 @@ func New(opts *Options) (*App, error) {
 		logoutCh:   make(chan *AppPlayer),
 		client:     &http.Client{Timeout: 30 * time.Second},
 	}
+	app.bitrate.Store(int32(app.cfg.Bitrate))
 
 	var err error
 	app.deviceType, err = parseDeviceType(app.cfg.DeviceType)

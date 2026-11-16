@@ -14,6 +14,7 @@ import (
 
 	"github.com/tenebraemiles/tenebraefy/internal/engine"
 	"github.com/tenebraemiles/tenebraefy/internal/model"
+	"github.com/tenebraemiles/tenebraefy/internal/settings"
 	"github.com/tenebraemiles/tenebraefy/internal/webapi"
 )
 
@@ -38,6 +39,8 @@ const (
 type sidebarEntry struct {
 	name string
 	uri  string
+	// length is the number of tracks, or -1 when unknown.
+	length int
 }
 
 type Window struct {
@@ -54,6 +57,9 @@ type Window struct {
 	search  *qt.QLineEdit
 	heading *qt.QLabel
 	tracks  *qt.QTableWidget
+	// listing shows either tracks or, when there are none, message.
+	listing *qt.QStackedWidget
+	message *qt.QLabel
 	np      *nowPlaying
 	queue   *queuePanel
 	login   *qt.QDialog
@@ -121,7 +127,14 @@ func NewWindow(opts Options) *Window {
 	rightLayout := qt.NewQVBoxLayout2()
 	rightLayout.AddWidget(w.search.QWidget)
 	rightLayout.AddWidget(w.heading.QWidget)
-	rightLayout.AddWidget(w.tracks.QWidget)
+	w.message = qt.NewQLabel2()
+	w.message.SetAlignment(qt.AlignCenter)
+	w.message.SetWordWrap(true)
+	w.message.SetStyleSheet("font-size: 12pt; color: palette(placeholder-text); padding: 24px;")
+	w.listing = qt.NewQStackedWidget2()
+	w.listing.AddWidget(w.tracks.QWidget)
+	w.listing.AddWidget(w.message.QWidget)
+	rightLayout.AddWidget(w.listing.QWidget)
 	right.SetLayout(rightLayout.QLayout)
 
 	splitter := qt.NewQSplitter3(qt.Horizontal)
@@ -139,11 +152,20 @@ func NewWindow(opts Options) *Window {
 	central.SetLayout(layout.QLayout)
 	w.window.SetCentralWidget(central)
 
+	file := w.window.MenuBar().AddMenuWithTitle("&File")
+	settingsAction := file.AddActionWithText("&Settings…")
+	settingsAction.SetShortcut(qt.NewQKeySequence2("Ctrl+,"))
+	settingsAction.SetMenuRole(qt.QAction__PreferencesRole)
+	settingsAction.OnTriggered(w.showSettings)
+	file.AddSeparator()
+	exit := file.AddActionWithText("E&xit")
+	exit.SetShortcut(qt.NewQKeySequence2("Ctrl+Q"))
+	exit.SetMenuRole(qt.QAction__QuitRole)
+	exit.OnTriggered(func() { w.window.Close() })
+
 	account := w.window.MenuBar().AddMenuWithTitle("&Account")
 	account.AddActionWithText("&Reconnect").OnTriggered(func() { w.restartEngine(false) })
 	account.AddActionWithText("&Log out").OnTriggered(func() { w.restartEngine(true) })
-	account.AddSeparator()
-	account.AddActionWithText("&Quit").OnTriggered(func() { w.window.Close() })
 
 	w.queue = newQueuePanel(w)
 	w.window.AddDockWidget(qt.RightDockWidgetArea, w.queue.dock)
@@ -157,8 +179,15 @@ func NewWindow(opts Options) *Window {
 	view.QWidget.AddAction(toggleQueue)
 
 	w.window.OnCloseEvent(func(super func(*qt.QCloseEvent), event *qt.QCloseEvent) {
-		if w.engine != nil {
-			w.engine.Close()
+		// Detach the engine before stopping it: otherwise its exit is taken
+		// for a failure, and the warning shown for it keeps the application
+		// running after the window is gone.
+		e := w.engine
+		w.engine = nil
+		w.closeLogin()
+		w.window.Hide()
+		if e != nil {
+			e.Close()
 		}
 		super(event)
 	})
@@ -274,6 +303,11 @@ func (w *Window) handleEvent(ev *daemon.ApiEvent) {
 		w.closeLogin()
 		w.status("Connected")
 		w.loadLibrary()
+		// The quality may have been changed while logging in, when there was
+		// no session to take it.
+		if prefs, err := settings.Load(w.configDir); err == nil {
+			w.applyStreamQuality(prefs.Bitrate)
+		}
 	case daemon.ApiEventTypePlaybackError:
 		data := ev.Data.(daemon.ApiEventDataPlaybackError)
 		w.statusFor("Playback error: "+data.Message, 10*time.Second)
@@ -444,9 +478,9 @@ func (w *Window) resetLibrary() {
 }
 
 func (w *Window) setLibrary(username string, playlists []model.Playlist) {
-	w.entries = []sidebarEntry{{name: "♥ Liked Songs", uri: engine.LikedSongsURI(username)}}
+	w.entries = []sidebarEntry{{name: "♥ Liked Songs", uri: engine.LikedSongsURI(username), length: -1}}
 	for _, p := range playlists {
-		w.entries = append(w.entries, sidebarEntry{name: p.Name, uri: p.URI})
+		w.entries = append(w.entries, sidebarEntry{name: p.Name, uri: p.URI, length: p.Length})
 	}
 
 	w.sidebar.Clear()
@@ -464,6 +498,10 @@ func (w *Window) openEntry(row int) {
 	entry := w.entries[row]
 
 	w.showTracks(entry.name, entry.uri, nil)
+	if entry.length == 0 {
+		w.showEmpty(entry.name)
+		return
+	}
 	w.heading.SetText(entry.name + " — loading…")
 	gen := w.viewGen
 	e := w.engine
@@ -486,6 +524,14 @@ func (w *Window) openEntry(row int) {
 				case done:
 					w.heading.SetText(entry.name)
 					w.updateTracks(tracks)
+					switch {
+					case len(tracks) > 0:
+					case complete:
+						w.showEmpty(entry.name)
+					default:
+						w.showMessage(fmt.Sprintf("Couldn't load the songs of “%s”. "+
+							"Select it again to retry.", entry.name))
+					}
 				default:
 					w.updateTracks(tracks)
 				}
@@ -526,6 +572,9 @@ func (w *Window) runSearch() {
 				return
 			}
 			w.updateTracks(tracks)
+			if len(tracks) == 0 {
+				w.showMessage(fmt.Sprintf("No songs match “%s”.", query))
+			}
 		})
 	}()
 }
@@ -537,6 +586,19 @@ func (w *Window) showTracks(heading, contextURI string, tracks []model.Track) {
 	w.heading.SetText(heading)
 	w.updateTracks(tracks)
 	w.tracks.ScrollToTop()
+	w.listing.SetCurrentWidget(w.tracks.QWidget)
+}
+
+// showEmpty explains that the playlist called name has no songs.
+func (w *Window) showEmpty(name string) {
+	w.showMessage(fmt.Sprintf("There are no songs to show.\n\n"+
+		"The playlist “%s” is empty. Songs you add to it in Spotify will appear here.", name))
+}
+
+// showMessage replaces the track list with text.
+func (w *Window) showMessage(text string) {
+	w.message.SetText(text)
+	w.listing.SetCurrentWidget(w.message.QWidget)
 }
 
 // updateTracks refreshes the rows of the current track list.

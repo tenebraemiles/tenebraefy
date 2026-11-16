@@ -31,7 +31,10 @@ type Options struct {
 	// CacheDir holds the encrypted audio file cache.
 	CacheDir   string
 	DeviceName string
-	Log        *slog.Logger
+	// Bitrate is the preferred stream quality in kbps, one of
+	// daemon.StreamBitrates; zero selects 320.
+	Bitrate int
+	Log     *slog.Logger
 }
 
 type Engine struct {
@@ -48,13 +51,18 @@ func New(opts Options) (*Engine, error) {
 		return nil, fmt.Errorf("creating config directory: %w", err)
 	}
 
+	bitrate := opts.Bitrate
+	if bitrate == 0 {
+		bitrate = 320
+	}
+
 	cfg := &daemon.Config{
 		DeviceName:       opts.DeviceName,
 		DeviceType:       "computer",
 		AudioBackend:     "pulseaudio",
 		AudioDevice:      "default",
 		MixerControlName: "Master",
-		Bitrate:          320,
+		Bitrate:          bitrate,
 		VolumeSteps:      100,
 		InitialVolume:    100,
 		SkipDebounce:     600 * time.Millisecond,
@@ -273,6 +281,32 @@ func queueTracks(items []daemon.ApiPlayQueueItem) []model.Track {
 		tracks = append(tracks, queueTrack(item))
 	}
 	return tracks
+}
+
+// StreamQuality describes the stream quality setting and what the account
+// allows.
+type StreamQuality struct {
+	// Bitrate is the preferred bitrate in kbps.
+	Bitrate int
+	// AccountType is the Spotify product, such as "premium", or empty while
+	// it is not known yet.
+	AccountType string
+}
+
+func (e *Engine) StreamQuality(ctx context.Context) (StreamQuality, error) {
+	resp, err := e.call(ctx, daemon.ApiRequestTypeGetStreamQuality, nil)
+	if err != nil {
+		return StreamQuality{}, err
+	}
+	q := resp.(*daemon.ApiStreamQuality)
+	return StreamQuality{Bitrate: q.Bitrate, AccountType: q.AccountType}, nil
+}
+
+// SetStreamQuality sets the preferred bitrate in kbps. The track playing
+// keeps its quality; the next one uses the new one.
+func (e *Engine) SetStreamQuality(ctx context.Context, bitrate int) error {
+	_, err := e.call(ctx, daemon.ApiRequestTypeSetStreamQuality, bitrate)
+	return err
 }
 
 // SetVolume sets the volume from 0 to 100.
