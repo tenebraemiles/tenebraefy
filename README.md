@@ -2,6 +2,7 @@
 Just another Spotify client written in Go, with a Qt 6 interface.
 
 Playback runs in-process through [go-librespot](https://github.com/devgianlu/go-librespot),
+patched under `third_party/` (see [third_party/README.md](third_party/README.md)),
 and the interface uses the [MIQT](https://github.com/mappu/miqt) Qt bindings.
 
 ## Features
@@ -9,6 +10,8 @@ and the interface uses the [MIQT](https://github.com/mappu/miqt) Qt bindings.
 - Log in with a pairing code; the login is remembered
 - Browse Liked Songs and your playlists, and search for tracks
 - Play/pause, previous/next, seek, volume, and cover art
+- Shuffle, and a Playing Now panel listing what plays next in the actual
+  play order; double-click a track there to jump to it
 - Shows up as a Spotify Connect device, so the official apps can control it
 
 ## Requirements
@@ -48,5 +51,6 @@ credentials are stored in `~/.config/tenebraefy/state.json` (mode 0600). Use
 | `cmd/tenebraefy` | Entry point |
 | `internal/engine` | Runs the go-librespot daemon in-process and talks to it over channels |
 | `internal/webapi` | Spotify Web API client for search, using the session's token |
-| `internal/ui` | Qt Widgets window, library view, and now-playing bar |
+| `internal/ui` | Qt Widgets window, library view, now-playing bar, and Playing Now panel |
 | `internal/model` | Track and playlist types shared by the packages |
+| `third_party/go-librespot` | Patched go-librespot |

@@ -285,6 +285,88 @@ func (suite *TrackListInternalSuite) TestAllTracksIsResidentAndBounded() {
 	suite.Equal(loaded, suite.list.tracks.len(), "nothing was fetched")
 }
 
+func providedUris(tracks []*connectpb.ProvidedTrack) []string {
+	uris := make([]string, 0, len(tracks))
+	for _, track := range tracks {
+		uris = append(uris, track.Uri)
+	}
+	return uris
+}
+
+// TestPlayOrderFollowsShuffle checks that the play order is the order tracks
+// actually play in, before, during and after a shuffle.
+func (suite *TrackListInternalSuite) TestPlayOrderFollowsShuffle() {
+	const n = 20
+	suite.playingContext(n)
+
+	contextOrder := make([]string, 0, n-1)
+	for i := 1; i < n; i++ {
+		contextOrder = append(contextOrder, trackUri(i))
+	}
+
+	order := suite.list.PlayOrder()
+	suite.Equal(trackUri(0), order.Current.Uri)
+	suite.Equal(contextOrder, providedUris(order.Next))
+	suite.False(order.Complete, "only the first page has been fetched")
+
+	suite.Require().NoError(suite.list.ToggleShuffle(context.Background(), true))
+	order = suite.list.PlayOrder()
+	suite.Equal(trackUri(0), order.Current.Uri, "shuffling keeps the current track")
+	suite.ElementsMatch(contextOrder, providedUris(order.Next))
+	suite.NotEqual(contextOrder, providedUris(order.Next))
+	suite.True(order.Complete, "shuffling fetches the whole context")
+
+	played := make([]string, 0, n-1)
+	for suite.list.GoNext(context.Background()) {
+		played = append(played, suite.list.CurrentTrack().Uri)
+	}
+	suite.Equal(providedUris(order.Next), played)
+
+	// Unshuffling keeps the current track and continues in context order
+	// from where that track sits in the context.
+	last := played[len(played)-1]
+	suite.Require().NoError(suite.list.ToggleShuffle(context.Background(), false))
+	order = suite.list.PlayOrder()
+	suite.Equal(last, order.Current.Uri)
+
+	after := make([]string, 0, n)
+	found := false
+	for i := 0; i < n; i++ {
+		if found {
+			after = append(after, trackUri(i))
+		}
+		found = found || trackUri(i) == last
+	}
+	suite.Equal(after, providedUris(order.Next))
+}
+
+// TestPlayOrderPutsQueueFirst checks that queued tracks play before the rest of
+// the context, and that the context resumes after them.
+func (suite *TrackListInternalSuite) TestPlayOrderPutsQueueFirst() {
+	suite.playingContext(5)
+	suite.list.AddToQueue(queued("q1", trackUri(100)))
+
+	order := suite.list.PlayOrder()
+	suite.Equal(trackUri(0), order.Current.Uri)
+	suite.Equal([]string{trackUri(100)}, providedUris(order.Queue))
+	suite.Equal([]string{trackUri(1), trackUri(2), trackUri(3), trackUri(4)}, providedUris(order.Next))
+
+	suite.Require().True(suite.list.GoNext(context.Background()))
+	order = suite.list.PlayOrder()
+	suite.Equal(trackUri(100), order.Current.Uri)
+	suite.Empty(order.Queue)
+	suite.Equal([]string{trackUri(1), trackUri(2), trackUri(3), trackUri(4)}, providedUris(order.Next))
+}
+
+// TestPlayOrderOfEmptyList checks that a list with nothing loaded yet has an
+// empty play order rather than a panic.
+func (suite *TrackListInternalSuite) TestPlayOrderOfEmptyList() {
+	order := suite.list.PlayOrder()
+	suite.Nil(order.Current)
+	suite.Empty(order.Queue)
+	suite.Empty(order.Next)
+}
+
 func TestTrackListInternalSuite(t *testing.T) {
 	suite.Run(t, new(TrackListInternalSuite))
 }

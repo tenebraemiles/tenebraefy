@@ -55,6 +55,7 @@ type Window struct {
 	heading *qt.QLabel
 	tracks  *qt.QTableWidget
 	np      *nowPlaying
+	queue   *queuePanel
 	login   *qt.QDialog
 
 	entries []sidebarEntry
@@ -85,7 +86,7 @@ func NewWindow(opts Options) *Window {
 
 	w.window = qt.NewQMainWindow2()
 	w.window.SetWindowTitle("tenebraefy")
-	w.window.Resize(1100, 720)
+	w.window.Resize(1400, 760)
 
 	w.sidebar = qt.NewQListWidget2()
 	w.sidebar.OnCurrentRowChanged(w.openEntry)
@@ -143,6 +144,17 @@ func NewWindow(opts Options) *Window {
 	account.AddActionWithText("&Log out").OnTriggered(func() { w.restartEngine(true) })
 	account.AddSeparator()
 	account.AddActionWithText("&Quit").OnTriggered(func() { w.window.Close() })
+
+	w.queue = newQueuePanel(w)
+	w.window.AddDockWidget(qt.RightDockWidgetArea, w.queue.dock)
+	toggleQueue := w.queue.dock.ToggleViewAction()
+	if icon := qt.QIcon_FromTheme("view-media-playlist"); !icon.IsNull() {
+		toggleQueue.SetIcon(icon)
+	}
+	toggleQueue.SetToolTip("Show or hide the tracks playing next")
+	w.np.queue.SetDefaultAction(toggleQueue)
+	view := w.window.MenuBar().AddMenuWithTitle("&View")
+	view.QWidget.AddAction(toggleQueue)
 
 	w.window.OnCloseEvent(func(super func(*qt.QCloseEvent), event *qt.QCloseEvent) {
 		if w.engine != nil {
@@ -218,6 +230,8 @@ func (w *Window) restartEngine(logOut bool) {
 	w.closeLogin()
 	w.resetLibrary()
 	w.np.clear()
+	w.np.shuffle.SetChecked(false)
+	w.queue.refresh()
 	w.status("Disconnecting…")
 
 	go func() {
@@ -243,6 +257,8 @@ func (w *Window) engineStopped(err error) {
 	w.engine = nil
 	w.closeLogin()
 	w.np.clear()
+	w.np.shuffle.SetChecked(false)
+	w.queue.refresh()
 
 	msg := "The playback engine stopped."
 	if err != nil {
@@ -263,6 +279,50 @@ func (w *Window) handleEvent(ev *daemon.ApiEvent) {
 		w.statusFor("Playback error: "+data.Message, 10*time.Second)
 	}
 	w.np.handleEvent(ev)
+
+	// These change what plays next, or in which order.
+	switch ev.Type {
+	case daemon.ApiEventTypePlaybackReady, daemon.ApiEventTypeMetadata, daemon.ApiEventTypePlaying,
+		daemon.ApiEventTypeStopped, daemon.ApiEventTypeShuffleContext:
+		w.queue.refresh()
+	}
+}
+
+// setShuffle turns shuffle on or off, then shows the state the engine ended
+// up in: with nothing playing there is no context to shuffle and it stays off.
+func (w *Window) setShuffle(on bool) {
+	e := w.engine
+	if e == nil {
+		w.np.shuffle.SetChecked(false)
+		return
+	}
+
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
+		defer cancel()
+
+		err := e.SetShuffle(ctx, on)
+		var status *daemon.ApiStatus
+		if err == nil {
+			status, err = e.Status(ctx)
+		}
+
+		mainthread.Start(func() {
+			if w.engine != e {
+				return
+			}
+			if err != nil {
+				w.np.shuffle.SetChecked(!on)
+				w.reportError(err)
+				return
+			}
+
+			w.np.shuffle.SetChecked(status.ShuffleContext)
+			if status.ShuffleContext != on && status.Track == nil {
+				w.statusFor("Play something first: shuffle applies to what is playing", 5*time.Second)
+			}
+		})
+	}()
 }
 
 // handleAuthCode shows the device authorization code, or hides it when auth

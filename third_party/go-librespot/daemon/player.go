@@ -979,6 +979,8 @@ func (p *AppPlayer) handleApiRequest(req ApiRequest) (any, error) {
 			return nil, fmt.Errorf("failed reopening output: %w", err)
 		}
 		return nil, nil
+	case ApiRequestTypePlayQueue:
+		return p.handlePlayQueue(req)
 	default:
 		return nil, fmt.Errorf("unknown request type: %s", req.Type)
 	}

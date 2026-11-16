@@ -20,13 +20,17 @@ const coverSize = 64
 type nowPlaying struct {
 	w *Window
 
-	widget   *qt.QWidget
-	cover    *qt.QLabel
-	title    *qt.QLabel
-	artist   *qt.QLabel
-	prev     *qt.QToolButton
-	play     *qt.QToolButton
-	next     *qt.QToolButton
+	widget  *qt.QWidget
+	cover   *qt.QLabel
+	title   *qt.QLabel
+	artist  *qt.QLabel
+	shuffle *qt.QToolButton
+	prev    *qt.QToolButton
+	play    *qt.QToolButton
+	next    *qt.QToolButton
+	// queue shows and hides the Playing Now panel; the window gives it the
+	// panel's toggle action.
+	queue    *qt.QToolButton
 	position *qt.QSlider
 	elapsed  *qt.QLabel
 	duration *qt.QLabel
@@ -81,11 +85,25 @@ func newNowPlaying(w *Window) *nowPlaying {
 	np.prev = button(qt.QStyle__SP_MediaSkipBackward, "Previous", (*engine.Engine).Prev)
 	np.play = button(qt.QStyle__SP_MediaPlay, "Play/Pause", (*engine.Engine).PlayPause)
 	np.next = button(qt.QStyle__SP_MediaSkipForward, "Next", (*engine.Engine).Next)
+
+	np.shuffle = qt.NewQToolButton2()
+	setThemeIcon(np.shuffle, "media-playlist-shuffle", "Shuffle")
+	np.shuffle.SetIconSize(qt.NewQSize2(20, 20))
+	np.shuffle.SetToolTip("Shuffle")
+	np.shuffle.SetCheckable(true)
+	np.shuffle.SetAutoRaise(true)
+	// Clicked rather than toggled: it fires only for the user, not when the
+	// button follows a change made elsewhere.
+	np.shuffle.OnClicked(func() { w.setShuffle(np.shuffle.IsChecked()) })
+
 	buttons := qt.NewQHBoxLayout2()
 	buttons.AddStretch()
+	buttons.AddWidget(np.shuffle.QWidget)
 	buttons.AddWidget(np.prev.QWidget)
 	buttons.AddWidget(np.play.QWidget)
 	buttons.AddWidget(np.next.QWidget)
+	// Balance the shuffle button so that play stays centered.
+	buttons.AddSpacing(np.shuffle.SizeHint().Width())
 	buttons.AddStretch()
 
 	np.position = qt.NewQSlider3(qt.Horizontal)
@@ -119,12 +137,16 @@ func newNowPlaying(w *Window) *nowPlaying {
 		w.command(func(e *engine.Engine, ctx context.Context) error { return e.SetVolume(ctx, value) })
 	})
 
+	np.queue = qt.NewQToolButton2()
+	np.queue.SetAutoRaise(true)
+
 	layout := qt.NewQHBoxLayout2()
 	layout.AddWidget(np.cover.QWidget)
 	layout.AddLayout(info.QLayout)
 	layout.AddStretch()
 	layout.AddLayout(controls.QLayout)
 	layout.AddStretch()
+	layout.AddWidget(np.queue.QWidget)
 	layout.AddWidget(volumeIcon.QWidget)
 	layout.AddWidget(np.volume.QWidget)
 	np.widget.SetLayout(layout.QLayout)
@@ -168,10 +190,13 @@ func (np *nowPlaying) handleEvent(ev *daemon.ApiEvent) {
 		if data.Max > 0 {
 			np.setVolume(int(data.Value * 100 / data.Max))
 		}
+	case daemon.ApiEventDataShuffleContext:
+		np.shuffle.SetChecked(data.Value)
 	}
 }
 
 func (np *nowPlaying) applyStatus(status *daemon.ApiStatus) {
+	np.shuffle.SetChecked(status.ShuffleContext)
 	if status.VolumeSteps > 0 {
 		np.setVolume(int(status.Volume * 100 / status.VolumeSteps))
 	}
@@ -273,6 +298,16 @@ func (np *nowPlaying) setVolume(volume int) {
 	np.settingVolume = true
 	np.volume.SetValue(volume)
 	np.settingVolume = false
+}
+
+// setThemeIcon gives b the icon theme's icon called name, or the text
+// fallback when the theme has none.
+func setThemeIcon(b *qt.QToolButton, name, fallback string) {
+	if icon := qt.QIcon_FromTheme(name); !icon.IsNull() {
+		b.SetIcon(icon)
+	} else {
+		b.SetText(fallback)
+	}
 }
 
 func formatDuration(ms int) string {

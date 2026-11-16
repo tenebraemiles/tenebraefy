@@ -182,6 +182,45 @@ func (tl *List) AllTracks(max int) []*connectpb.ProvidedTrack {
 	return tracks
 }
 
+// PlayOrder is what a List plays from its current track on, in the order it
+// plays it: shuffled when the list is shuffled.
+type PlayOrder struct {
+	// Current is the track playing now, nil when the list has none.
+	Current *connectpb.ProvidedTrack
+	// Queue holds the tracks queued by the user, which play before the rest
+	// of the context.
+	Queue []*connectpb.ProvidedTrack
+	// Next holds the rest of the context, as far as it is loaded.
+	Next []*connectpb.ProvidedTrack
+	// Complete reports that the whole context is loaded. When false, more
+	// tracks follow Next and are fetched as playback gets to them.
+	Complete bool
+}
+
+// PlayOrder describes what plays from the current track on. Unlike Snapshot it
+// never fetches, so it costs nothing beyond copying what is already loaded.
+func (tl *List) PlayOrder() *PlayOrder {
+	order := &PlayOrder{Complete: tl.tracks.exhausted}
+	if !tl.playingQueue && tl.tracks.pos < 0 {
+		return order
+	}
+
+	order.Current = cloneProvided(tl.CurrentTrack())
+	for _, track := range tl.UpcomingQueue() {
+		order.Queue = append(order.Queue, cloneProvided(librespot.ContextTrackToProvidedTrack(tl.ctx.Type(), track)))
+	}
+
+	// While the queue plays, the context stays where it was left and carries
+	// on from the track after it.
+	if tl.tracks.pos >= 0 {
+		for _, item := range tl.tracks.list[tl.tracks.pos+1:] {
+			order.Next = append(order.Next, cloneProvided(librespot.ContextTrackToProvidedTrack(tl.ctx.Type(), item.item)))
+		}
+	}
+
+	return order
+}
+
 // Snapshot is a plain-data view of a List: everything the daemon publishes about
 // it, owning all of its own memory. Building one is how the list stays behind a
 // single accessor while what it describes is read from elsewhere.
@@ -502,10 +541,10 @@ func (tl *List) ToggleShuffle(ctx context.Context, shuffle bool) error {
 			// stranded at pos -1, and the next access would panic. On failure we
 			// roll back to the previous (valid) state and report the error, so the
 			// shuffle toggle simply does not take effect.
-			savedList, savedPos := tl.tracks.list, tl.tracks.pos
+			savedList, savedPos, savedExhausted := tl.tracks.list, tl.tracks.pos, tl.tracks.exhausted
 			tl.tracks.clear()
 			if err := tl.Seek(ctx, ContextTrackComparator(tl.ctx.Type(), currentTrack)); err != nil {
-				tl.tracks.list, tl.tracks.pos = savedList, savedPos
+				tl.tracks.list, tl.tracks.pos, tl.tracks.exhausted = savedList, savedPos, savedExhausted
 				return fmt.Errorf("failed seeking to current track: %w", err)
 			}
 

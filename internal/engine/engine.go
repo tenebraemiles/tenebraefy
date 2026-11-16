@@ -220,6 +220,61 @@ func (e *Engine) Seek(ctx context.Context, positionMs int64) error {
 	return err
 }
 
+// SkipTo jumps to uri within what is playing, keeping the current play order.
+// Playing the context again from uri would reshuffle it instead.
+func (e *Engine) SkipTo(ctx context.Context, uri string) error {
+	_, err := e.call(ctx, daemon.ApiRequestTypeNext, daemon.ApiNext{Uri: &uri})
+	return err
+}
+
+// SetShuffle turns shuffling of the playing context on or off. It does
+// nothing while no context is loaded.
+func (e *Engine) SetShuffle(ctx context.Context, shuffle bool) error {
+	_, err := e.call(ctx, daemon.ApiRequestTypeSetShufflingContext, shuffle)
+	return err
+}
+
+// PlayQueue returns what plays from the current track on, in play order. The
+// daemon resolves track metadata in the background, so resolved is false
+// until every track has it; call again to get the rest.
+func (e *Engine) PlayQueue(ctx context.Context) (queue *model.PlayQueue, resolved bool, err error) {
+	resp, err := e.call(ctx, daemon.ApiRequestTypePlayQueue, nil)
+	if err != nil {
+		return nil, false, err
+	}
+	pq := resp.(*daemon.ApiPlayQueue)
+
+	queue = &model.PlayQueue{
+		ContextURI:  pq.ContextUri,
+		ContextName: pq.ContextName,
+		Shuffle:     pq.Shuffle,
+		Queued:      queueTracks(pq.Queue),
+		Next:        queueTracks(pq.Next),
+		Complete:    pq.Complete,
+	}
+	if pq.Current != nil {
+		current := queueTrack(*pq.Current)
+		queue.Current = &current
+	}
+
+	return queue, pq.Cached == pq.Length, nil
+}
+
+func queueTrack(item daemon.ApiPlayQueueItem) model.Track {
+	if item.Track == nil {
+		return model.Track{URI: item.Uri}
+	}
+	return TrackFromApi(item.Track)
+}
+
+func queueTracks(items []daemon.ApiPlayQueueItem) []model.Track {
+	tracks := make([]model.Track, 0, len(items))
+	for _, item := range items {
+		tracks = append(tracks, queueTrack(item))
+	}
+	return tracks
+}
+
 // SetVolume sets the volume from 0 to 100.
 func (e *Engine) SetVolume(ctx context.Context, volume int) error {
 	_, err := e.call(ctx, daemon.ApiRequestTypeSetVolume, daemon.ApiSetVolume{Volume: int32(volume)})

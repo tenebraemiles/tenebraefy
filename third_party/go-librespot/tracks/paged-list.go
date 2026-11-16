@@ -71,6 +71,10 @@ type pagedList[T any] struct {
 	pages librespot.PageResolver[T]
 	list  []pagedListItem[T]
 	pos   int
+
+	// exhausted is set once the resolver has reported that there are no more
+	// pages, so every item of the context is in list.
+	exhausted bool
 }
 
 func newPagedList[T any](log librespot.Logger, pages librespot.PageResolver[T]) *pagedList[T] {
@@ -192,7 +196,10 @@ func (l *pagedList[T]) fetchNextPage(ctx context.Context) (int, error) {
 	}
 
 	items, err := l.pages.Page(ctx, pageIdx)
-	if err != nil {
+	if errors.Is(err, io.EOF) {
+		l.exhausted = true
+		return pageIdx, err
+	} else if err != nil {
 		return pageIdx, err
 	} else if len(items) == 0 {
 		return pageIdx, fmt.Errorf("loaded an empty page for %d", pageIdx)
@@ -209,6 +216,7 @@ func (l *pagedList[T]) fetchNextPage(ctx context.Context) (int, error) {
 func (l *pagedList[T]) clear() {
 	l.list = nil
 	l.pos = -1
+	l.exhausted = false
 }
 
 func (l *pagedList[T]) len() int {
