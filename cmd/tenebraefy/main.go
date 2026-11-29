@@ -36,6 +36,10 @@ func main() {
 
 	qt.NewQApplication(os.Args)
 	qt.QCoreApplication_SetApplicationName("tenebraefy")
+	qt.QGuiApplication_SetWindowIcon(ui.AppIcon())
+	// Desktop shells match windows to tenebraefy.desktop by this name, which
+	// is how the taskbar finds the icon when the entry is installed.
+	qt.QGuiApplication_SetDesktopFileName("tenebraefy")
 
 	window := ui.NewWindow(ui.Options{
 		Log:       log,

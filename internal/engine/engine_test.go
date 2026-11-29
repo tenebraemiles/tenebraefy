@@ -93,3 +93,20 @@ func TestSendLatestDropsOldest(t *testing.T) {
 		t.Errorf("got %d, %d; want 3, 4", a, b)
 	}
 }
+
+func TestRepeatModeOf(t *testing.T) {
+	for _, tc := range []struct {
+		track, context bool
+		want           RepeatMode
+	}{
+		{false, false, RepeatOff},
+		{true, false, RepeatTrack},
+		{false, true, RepeatContext},
+		// Spotify clients may set both; the track is what repeats.
+		{true, true, RepeatTrack},
+	} {
+		if got := RepeatModeOf(tc.track, tc.context); got != tc.want {
+			t.Errorf("RepeatModeOf(%v, %v) = %v, want %v", tc.track, tc.context, got, tc.want)
+		}
+	}
+}

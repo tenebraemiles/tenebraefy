@@ -33,6 +33,21 @@ type PlayQueue struct {
 	Complete bool
 }
 
+// Lyrics are the lyrics of a track.
+type Lyrics struct {
+	// Synced reports whether every line carries the time it is sung at.
+	Synced bool
+	Lines  []LyricsLine
+	// Provider names who supplied the lyrics, for crediting them.
+	Provider string
+}
+
+type LyricsLine struct {
+	// StartMs is when the line is sung, zero when the lyrics are not synced.
+	StartMs int64
+	Text    string
+}
+
 type Playlist struct {
 	URI    string
 	Name   string

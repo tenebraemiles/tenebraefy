@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=tenebraefy
+GenericName=Music Player
+Comment=Spotify client
+Exec=tenebraefy
+Icon=tenebraefy
+Terminal=false
+Categories=AudioVideo;Audio;Player;
+Keywords=spotify;music;
+StartupWMClass=tenebraefy

@@ -82,3 +82,26 @@ func TestSearchTracksRateLimited(t *testing.T) {
 		t.Errorf("err = %v, want a rate limit error", err)
 	}
 }
+
+func TestMe(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/me" {
+			t.Errorf("unexpected request %s", r.URL)
+		}
+		_, _ = w.Write([]byte(`{"id": "user1", "display_name": "Some User", "images": [
+			{"url": "small", "width": 64}, {"url": "large", "width": 300}
+		]}`))
+	}))
+	defer srv.Close()
+
+	c := New(func(context.Context) (string, error) { return "token", nil })
+	c.baseURL = srv.URL
+
+	me, err := c.Me(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if me.ID != "user1" || me.DisplayName != "Some User" || me.ImageURL != "large" {
+		t.Errorf("unexpected profile %+v", me)
+	}
+}

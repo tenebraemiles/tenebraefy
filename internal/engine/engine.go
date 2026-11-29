@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/devgianlu/go-librespot/daemon"
+	"github.com/devgianlu/go-librespot/spclient"
 
 	"github.com/tenebraemiles/tenebraefy/internal/model"
 )
@@ -66,7 +67,8 @@ func New(opts Options) (*Engine, error) {
 		VolumeSteps:      100,
 		InitialVolume:    100,
 		SkipDebounce:     600 * time.Millisecond,
-		ImageSize:        "default",
+		// The large covers (640 px) are sharp in the album cover view.
+		ImageSize: "large",
 	}
 	cfg.Metadata.Enabled = true
 	cfg.Metadata.MaxTracks = 5000
@@ -306,6 +308,61 @@ func (e *Engine) StreamQuality(ctx context.Context) (StreamQuality, error) {
 // keeps its quality; the next one uses the new one.
 func (e *Engine) SetStreamQuality(ctx context.Context, bitrate int) error {
 	_, err := e.call(ctx, daemon.ApiRequestTypeSetStreamQuality, bitrate)
+	return err
+}
+
+// ErrNoLyrics reports a track without lyrics, or whose lyrics are not
+// available in the account's country.
+var ErrNoLyrics = errors.New("no lyrics for this track")
+
+// Lyrics fetches the lyrics of the track with the given URI. They come from
+// the endpoint the Spotify apps use, which is not a public API.
+func (e *Engine) Lyrics(ctx context.Context, uri string) (*model.Lyrics, error) {
+	resp, err := e.call(ctx, daemon.ApiRequestTypeLyrics, uri)
+	if errors.Is(err, daemon.ErrNotFound) {
+		return nil, ErrNoLyrics
+	} else if err != nil {
+		return nil, err
+	}
+
+	src := resp.(*spclient.Lyrics)
+	lyrics := &model.Lyrics{Synced: src.Synced, Provider: src.Provider}
+	for _, line := range src.Lines {
+		lyrics.Lines = append(lyrics.Lines, model.LyricsLine{StartMs: line.StartMs, Text: line.Words})
+	}
+	return lyrics, nil
+}
+
+// RepeatMode is what plays again once it ends.
+type RepeatMode int
+
+const (
+	RepeatOff RepeatMode = iota
+	// RepeatTrack plays the current track again and again.
+	RepeatTrack
+	// RepeatContext starts the playlist, album or other context over.
+	RepeatContext
+)
+
+// RepeatModeOf combines the engine's two repeat flags into one mode.
+func RepeatModeOf(repeatTrack, repeatContext bool) RepeatMode {
+	switch {
+	case repeatTrack:
+		return RepeatTrack
+	case repeatContext:
+		return RepeatContext
+	default:
+		return RepeatOff
+	}
+}
+
+// SetRepeat sets the repeat mode. It works before anything plays too: the
+// engine keeps it for what plays next.
+func (e *Engine) SetRepeat(ctx context.Context, mode RepeatMode) error {
+	if _, err := e.call(ctx, daemon.ApiRequestTypeSetRepeatingTrack, mode == RepeatTrack); err != nil {
+		return err
+	}
+	_, err := e.call(ctx, daemon.ApiRequestTypeSetRepeatingContext, mode == RepeatContext)
 	return err
 }
 

@@ -65,12 +65,26 @@ func (w *Window) showSettings() {
 	groupLayout.AddWidget(note.QWidget)
 	group.SetLayout(groupLayout.QLayout)
 
+	windowGroup := qt.NewQGroupBox3("Window")
+	toTray := qt.NewQCheckBox3("Minimize to the system tray")
+	toTray.SetChecked(prefs.MinimizeToTray)
+	toTray.SetToolTip("When minimized, the window leaves the taskbar and an icon in the system tray brings it back.")
+	if !w.tray.available() {
+		toTray.SetEnabled(false)
+		toTray.SetToolTip("Your desktop has no system tray to put the icon in.")
+	}
+	windowLayout := qt.NewQVBoxLayout2()
+	windowLayout.AddWidget(toTray.QWidget)
+	windowGroup.SetLayout(windowLayout.QLayout)
+
 	buttons := qt.NewQDialogButtonBox4(qt.QDialogButtonBox__Ok | qt.QDialogButtonBox__Cancel)
 	buttons.OnRejected(dlg.Reject)
 	buttons.OnAccepted(func() {
-		bitrate := options.CheckedId()
-		if bitrate != prefs.Bitrate {
-			w.saveStreamQuality(bitrate)
+		chosen := prefs
+		chosen.Bitrate = options.CheckedId()
+		chosen.MinimizeToTray = toTray.IsChecked()
+		if chosen != prefs {
+			w.saveSettings(prefs, chosen)
 		}
 		dlg.Accept()
 	})
@@ -78,6 +92,7 @@ func (w *Window) showSettings() {
 	layout := qt.NewQVBoxLayout2()
 	layout.AddWidget(account.QWidget)
 	layout.AddWidget(group.QWidget)
+	layout.AddWidget(windowGroup.QWidget)
 	layout.AddWidget(buttons.QWidget)
 	dlg.SetLayout(layout.QLayout)
 	dlg.Open()
@@ -119,17 +134,21 @@ func (w *Window) showSettings() {
 const notLoggedIn = "Log in to see what your account allows. " +
 	"Your choice is saved and used once you are logged in."
 
-// saveStreamQuality stores the stream quality and applies it to the engine.
-func (w *Window) saveStreamQuality(bitrate int) {
-	prefs, _ := settings.Load(w.configDir)
-	prefs.Bitrate = bitrate
-	if err := settings.Save(w.configDir, prefs); err != nil {
+// saveSettings stores the settings chosen in the dialog and applies what
+// changed from old.
+func (w *Window) saveSettings(old, chosen settings.Settings) {
+	if err := settings.Save(w.configDir, chosen); err != nil {
 		qt.QMessageBox_Critical(w.window.QWidget, "tenebraefy", "Failed to save the settings:\n\n"+err.Error())
 		return
 	}
 
-	w.statusFor("Stream quality set to "+qualityLabel(bitrate)+". It applies from the next track.", 5*time.Second)
-	w.applyStreamQuality(bitrate)
+	if chosen.Bitrate != old.Bitrate {
+		w.statusFor("Stream quality set to "+qualityLabel(chosen.Bitrate)+". It applies from the next track.", 5*time.Second)
+		w.applyStreamQuality(chosen.Bitrate)
+	}
+	if chosen.MinimizeToTray != old.MinimizeToTray {
+		w.tray.setEnabled(chosen.MinimizeToTray)
+	}
 }
 
 // applyStreamQuality hands the bitrate to the engine. Before login there is no

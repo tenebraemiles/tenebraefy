@@ -18,6 +18,9 @@ const DefaultBitrate = 320
 type Settings struct {
 	// Bitrate is the preferred stream quality in kbps, one of Bitrates.
 	Bitrate int `json:"bitrate"`
+	// MinimizeToTray hides the minimized window, leaving an icon in the
+	// system tray to bring it back.
+	MinimizeToTray bool `json:"minimize_to_tray"`
 }
 
 func path(configDir string) string {

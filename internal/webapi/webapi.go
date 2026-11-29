@@ -167,3 +167,36 @@ func (c *Client) SearchTracks(ctx context.Context, query string) ([]model.Track,
 	}
 	return tracks, nil
 }
+
+// Profile is the user's Spotify profile.
+type Profile struct {
+	ID          string
+	DisplayName string
+	// ImageURL is the profile picture, empty when the user has none.
+	ImageURL string
+}
+
+// Me returns the profile of the logged-in user.
+func (c *Client) Me(ctx context.Context) (*Profile, error) {
+	var resp struct {
+		ID          string `json:"id"`
+		DisplayName string `json:"display_name"`
+		Images      []struct {
+			URL   string `json:"url"`
+			Width int    `json:"width"`
+		} `json:"images"`
+	}
+	if err := c.get(ctx, "/me", url.Values{}, &resp); err != nil {
+		return nil, err
+	}
+
+	profile := &Profile{ID: resp.ID, DisplayName: resp.DisplayName}
+	// Pick the largest picture; it is shown small, but sharp on HiDPI.
+	best := -1
+	for _, img := range resp.Images {
+		if img.Width > best {
+			profile.ImageURL, best = img.URL, img.Width
+		}
+	}
+	return profile, nil
+}

@@ -18,7 +18,7 @@ func TestLoadDefaultsWithoutFile(t *testing.T) {
 
 func TestSaveAndLoad(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "new")
-	if err := Save(dir, Settings{Bitrate: 96}); err != nil {
+	if err := Save(dir, Settings{Bitrate: 96, MinimizeToTray: true}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -26,8 +26,8 @@ func TestSaveAndLoad(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s.Bitrate != 96 {
-		t.Errorf("bitrate = %d, want 96", s.Bitrate)
+	if s.Bitrate != 96 || !s.MinimizeToTray {
+		t.Errorf("loaded %+v, want bitrate 96 and minimize to tray", s)
 	}
 }
 
