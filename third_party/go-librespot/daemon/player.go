@@ -985,6 +985,8 @@ func (p *AppPlayer) handleApiRequest(req ApiRequest) (any, error) {
 		return p.handleGetStreamQuality(), nil
 	case ApiRequestTypeSetStreamQuality:
 		return nil, p.handleSetStreamQuality(req.Data.(int))
+	case ApiRequestTypeLyrics:
+		return p.handleLyrics(req)
 	default:
 		return nil, fmt.Errorf("unknown request type: %s", req.Type)
 	}

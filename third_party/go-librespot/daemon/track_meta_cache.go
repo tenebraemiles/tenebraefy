@@ -577,7 +577,12 @@ func (p *AppPlayer) scheduleContextEnumerate(contextUri string) {
 		defer p.app.contextLists.endFetch(contextUri)
 
 		resolver, err := p.meta.resolve(ctx, contextUri)
-		if err != nil {
+		if errors.Is(err, spclient.ErrEmptyContext) {
+			// Spotify sends an empty context without pages, which the resolver
+			// refuses; for a listing that simply means there is nothing in it.
+			p.app.contextLists.put(contextUri, []string{}, gen)
+			return
+		} else if err != nil {
 			p.app.log.WithError(err).Warnf("failed resolving context for listing: %s", contextUri)
 			return
 		}

@@ -1102,7 +1102,18 @@ func (p *AppPlayer) setOptions(repeatingContext *bool, repeatingTrack *bool, shu
 		requiresUpdate = true
 	}
 
-	if p.state.tracks != nil && shufflingContext != nil && *shufflingContext != p.state.player.Options.ShufflingContext {
+	if p.state.tracks == nil && shufflingContext != nil && *shufflingContext != p.state.player.Options.ShufflingContext {
+		// Nothing is loaded to reorder. Keep the choice: loadContext reads it,
+		// so the next context to play starts shuffled. There is no player
+		// state to publish until then.
+		p.state.player.Options.ShufflingContext = *shufflingContext
+		p.app.server.Emit(&ApiEvent{
+			Type: ApiEventTypeShuffleContext,
+			Data: ApiEventDataShuffleContext{
+				Value: *shufflingContext,
+			},
+		})
+	} else if p.state.tracks != nil && shufflingContext != nil && *shufflingContext != p.state.player.Options.ShufflingContext {
 		shuffle := *shufflingContext
 
 		// Reported straight away: this is what the shuffle button binds to, and
