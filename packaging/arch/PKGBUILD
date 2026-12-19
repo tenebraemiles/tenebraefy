@@ -23,6 +23,7 @@ depends=(
   'flac'
   'libogg'
   'libvorbis'
+  'mpg123'
 )
 optdepends=(
   'pipewire-pulse: PulseAudio compatibility layer for PipeWire'

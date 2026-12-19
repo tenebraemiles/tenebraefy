@@ -26,6 +26,7 @@ BuildRequires:  alsa-lib-devel
 BuildRequires:  flac-devel
 BuildRequires:  libogg-devel
 BuildRequires:  libvorbis-devel
+BuildRequires:  mpg123-devel
 
 Recommends:     pipewire-pulseaudio
 Recommends:     plasma-breeze

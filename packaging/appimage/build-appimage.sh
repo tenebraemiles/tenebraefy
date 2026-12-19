@@ -24,6 +24,8 @@ install -Dm644 "${ROOT}/assets/tenebraefy.svg" \
   "${APPDIR}/usr/share/icons/hicolor/scalable/apps/tenebraefy.svg"
 install -Dm644 "${ROOT}/assets/icons/256.png" \
   "${APPDIR}/usr/share/icons/hicolor/256x256/apps/tenebraefy.png"
+install -Dm644 "${ROOT}/assets/icons/256.png" \
+  "${APPDIR}/tenebraefy.png"
 
 # Fetch linuxdeploy & Qt plugin (extracted so FUSE is not required in CI containers).
 TOOLS="${WORK}/tools"
@@ -38,7 +40,7 @@ export APPIMAGE_EXTRACT_AND_RUN=1
 export PATH="${TOOLS}:${PATH}"
 export QMAKE="${QMAKE:-$(command -v qmake6 || command -v /usr/lib/qt6/bin/qmake || command -v qmake)}"
 export EXTRA_QT_PLUGINS="iconengines;imageformats;wayland-shell-integration;wayland-decoration-client;wayland-graphics-integration-client"
-export OUTPUT="${WORK}/Tenebraefy-${VERSION}-x86_64.AppImage"
+export LDAI_OUTPUT="${WORK}/Tenebraefy-${VERSION}-x86_64.AppImage"
 
 (
   cd "${WORK}"
@@ -52,6 +54,6 @@ export OUTPUT="${WORK}/Tenebraefy-${VERSION}-x86_64.AppImage"
 
 mkdir -p "${OUT_DIR}"
 OUT_FILE="${OUT_DIR}/Tenebraefy-${VERSION}-x86_64.AppImage"
-mv "${OUTPUT}" "${OUT_FILE}"
+mv "${LDAI_OUTPUT}" "${OUT_FILE}"
 chmod +x "${OUT_FILE}"
 echo "Created ${OUT_FILE}"

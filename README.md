@@ -54,13 +54,13 @@ Prebuilt packages for **Arch Linux**, **AppImage**, **Fedora (RPM)**, and **Debi
 - Spotify **Premium** (required by librespot for playback)
 - Go 1.25+ and a C++17 compiler
 - Qt 6 (Core, Gui, Widgets) and KDE Frameworks 6 (`kcoreaddons`, `kiconthemes`, `kcolorscheme`, `kconfig`, `kconfigwidgets`, `knotifications`, `kstatusnotifieritem`, `kwidgetsaddons`, `kxmlgui`, `kdbusaddons`, `kcrash`)
-- `alsa-lib`, `flac`, `libogg`, `libvorbis` development files
+- `alsa-lib`, `flac`, `libogg`, `libvorbis`, `mpg123` development files
 - PulseAudio or PipeWire with `pipewire-pulse` at runtime
 
 On Arch Linux:
 
 ```sh
-sudo pacman -S go gcc pkgconf qt6-base kcoreaddons kiconthemes kcolorscheme kconfig kconfigwidgets knotifications kstatusnotifieritem kwidgetsaddons kxmlgui kdbusaddons kcrash alsa-lib flac libogg libvorbis
+sudo pacman -S go gcc pkgconf qt6-base kcoreaddons kiconthemes kcolorscheme kconfig kconfigwidgets knotifications kstatusnotifieritem kwidgetsaddons kxmlgui kdbusaddons kcrash alsa-lib flac libogg libvorbis mpg123
 ```
 
 ### Build and run
