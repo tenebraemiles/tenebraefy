@@ -9,6 +9,8 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
+	"sync/atomic"
 
 	librespot "github.com/devgianlu/go-librespot"
 )
@@ -16,6 +18,10 @@ import (
 // ErrNoLyrics reports a track without lyrics, or without lyrics available in
 // the account's country.
 var ErrNoLyrics = errors.New("no lyrics")
+
+// ErrLyricsForbidden reports that Spotify's color-lyrics endpoint refused the
+// session with 403 Forbidden for every client identity tried.
+var ErrLyricsForbidden = errors.New("lyrics forbidden")
 
 // Lyrics are the lyrics of a track as the Spotify apps show them.
 type Lyrics struct {
@@ -32,25 +38,106 @@ type LyricsLine struct {
 	Words   string
 }
 
+type lyricsIdentity struct {
+	platform  string
+	userAgent string
+}
+
+// lyricsIdentities are the App-Platform and User-Agent pairs a lyrics request
+// is tried with. Spclient does not set a User-Agent by default (so Go sends
+// Go-http-client/...), which Spotify's edge rejects with 403; sending a
+// matching User-Agent and trying multiple platforms maximizes compatibility.
+var lyricsIdentities = []lyricsIdentity{
+	{
+		platform:  "WebPlayer",
+		userAgent: "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+	},
+	{
+		platform:  "Linux_x86_64",
+		userAgent: fmt.Sprintf("Spotify/%d Linux/0 (PC desktop)", librespot.SpotifyVersionCode),
+	},
+	{
+		platform:  "Win32_x86_64",
+		userAgent: fmt.Sprintf("Spotify/%d Win32/0 (PC desktop)", librespot.SpotifyVersionCode),
+	},
+	{
+		platform:  "",
+		userAgent: librespot.UserAgent(),
+	},
+}
+
+// lyricsPlatform is the index in lyricsIdentities of the identity last
+// accepted, tried first the next time.
+var lyricsPlatform atomic.Int32
+
+// maxLyricsErrorBody bounds how much of a refusal is kept for the error.
+const maxLyricsErrorBody = 512
+
 // Lyrics fetches the lyrics of a track from the endpoint the Spotify apps
 // use. It is not a public API and may change.
 func (c *Spclient) Lyrics(ctx context.Context, id librespot.SpotifyId) (*Lyrics, error) {
+	first := int(lyricsPlatform.Load())
+	var refusals []string
+	for i := range lyricsIdentities {
+		idx := (first + i) % len(lyricsIdentities)
+		ident := lyricsIdentities[idx]
+		lyrics, refusal, err := c.lyricsWith(ctx, id, ident)
+		if err != nil {
+			return nil, err
+		}
+		if refusal == "" {
+			lyricsPlatform.Store(int32(idx))
+			return lyrics, nil
+		}
+
+		name := ident.platform
+		if name == "" {
+			name = "none"
+		}
+		c.log.Debugf("lyrics refused with App-Platform %s: %s", name, refusal)
+		refusals = append(refusals, fmt.Sprintf("App-Platform %s: %s", name, refusal))
+	}
+
+	return nil, fmt.Errorf("%w: refused (403) with every App-Platform tried: %s", ErrLyricsForbidden, strings.Join(refusals, "; "))
+}
+
+// lyricsWith makes one lyrics request with the given identity headers. A 403
+// is not an error: its body is returned as refusal, so that another identity
+// can be tried.
+func (c *Spclient) lyricsWith(ctx context.Context, id librespot.SpotifyId, ident lyricsIdentity) (_ *Lyrics, refusal string, _ error) {
+	header := http.Header{
+		"Accept":     {"application/json"},
+		"User-Agent": {ident.userAgent},
+	}
+	if ident.platform != "" {
+		header.Set("App-Platform", ident.platform)
+	}
+
 	resp, err := c.Request(ctx, http.MethodGet, "/color-lyrics/v2/track/"+id.Base62(),
 		url.Values{"format": {"json"}, "vocalRemoval": {"false"}, "market": {"from_token"}},
-		http.Header{"Accept": {"application/json"}, "App-Platform": {"WebPlayer"}},
-		nil)
+		header, nil)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	defer func() { _ = resp.Body.Close() }()
 
 	switch resp.StatusCode {
 	case http.StatusOK:
-		return parseLyrics(resp.Body)
+		lyrics, err := parseLyrics(resp.Body)
+		return lyrics, "", err
 	case http.StatusNotFound, http.StatusNoContent:
-		return nil, ErrNoLyrics
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxLyricsErrorBody))
+		return nil, "", ErrNoLyrics
+	case http.StatusForbidden:
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, maxLyricsErrorBody))
+		refusal = strings.TrimSpace(string(body))
+		if refusal == "" {
+			refusal = "(empty response)"
+		}
+		return nil, refusal, nil
 	default:
-		return nil, fmt.Errorf("lyrics request failed with status %d", resp.StatusCode)
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxLyricsErrorBody))
+		return nil, "", fmt.Errorf("lyrics request failed with status %d", resp.StatusCode)
 	}
 }
 

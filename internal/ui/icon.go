@@ -8,9 +8,15 @@ import (
 	"github.com/tenebraemiles/tenebraefy/assets"
 )
 
+var cachedAppIcon *qt.QIcon
+
 // AppIcon is the application icon, with a pixmap for each rendered size so
-// that Qt never has to scale it.
+// that Qt never has to scale it. Must be called from the Qt main thread.
 func AppIcon() *qt.QIcon {
+	if cachedAppIcon != nil {
+		return cachedAppIcon
+	}
+
 	icon := qt.NewQIcon()
 	files, _ := fs.Glob(assets.IconPNGs, "icons/*.png")
 	for _, name := range files {
@@ -22,6 +28,8 @@ func AppIcon() *qt.QIcon {
 		if pixmap.LoadFromDataWithData(data) {
 			icon.AddPixmap(pixmap)
 		}
+		pixmap.Delete()
 	}
+	cachedAppIcon = icon
 	return icon
 }

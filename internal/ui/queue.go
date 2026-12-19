@@ -3,6 +3,7 @@ package ui
 import (
 	"context"
 	"errors"
+	"slices"
 	"time"
 
 	"github.com/devgianlu/go-librespot/daemon"
@@ -32,9 +33,13 @@ type queuePanel struct {
 	tree  *qt.QTreeWidget
 	timer *qt.QTimer
 
-	// gen is bumped by every refresh, so that a poll still waiting for
-	// metadata stops once a newer refresh has started.
-	gen int
+	boldFont   *qt.QFont
+	italicFont *qt.QFont
+
+	// gen is bumped by every refresh, and cancel aborts any active poll loop.
+	gen    int
+	cancel context.CancelFunc
+	last   *model.PlayQueue
 }
 
 func newQueuePanel(w *Window) *queuePanel {
@@ -55,12 +60,20 @@ func newQueuePanel(w *Window) *queuePanel {
 	header.ResizeSection(queueColArtist, 140)
 	q.tree.OnItemDoubleClicked(func(item *qt.QTreeWidgetItem, _ int) { q.skipTo(item) })
 
+	baseFont := q.tree.Font()
+	q.boldFont = qt.NewQFont5(baseFont)
+	q.boldFont.SetBold(true)
+	q.italicFont = qt.NewQFont5(baseFont)
+	q.italicFont.SetItalic(true)
+
 	q.dock = qt.NewQDockWidget2("Playing Now")
 	q.dock.SetWidget(q.tree.QWidget)
 	q.dock.SetMinimumWidth(320)
 	q.dock.OnVisibilityChanged(func(visible bool) {
 		if visible {
 			q.refresh()
+		} else {
+			q.stop()
 		}
 	})
 
@@ -69,6 +82,16 @@ func newQueuePanel(w *Window) *queuePanel {
 	q.timer.OnTimeout(q.fetch)
 
 	return q
+}
+
+// stop cancels any scheduled or running play-queue poll.
+func (q *queuePanel) stop() {
+	q.timer.Stop()
+	q.gen++
+	if q.cancel != nil {
+		q.cancel()
+		q.cancel = nil
+	}
 }
 
 // refresh schedules a reload of the play queue.
@@ -80,7 +103,7 @@ func (q *queuePanel) refresh() {
 // metadata of every track. It does nothing while the panel is hidden; showing
 // it refreshes it.
 func (q *queuePanel) fetch() {
-	q.gen++
+	q.stop()
 	e := q.w.engine
 	if e == nil {
 		q.show(nil)
@@ -91,16 +114,34 @@ func (q *queuePanel) fetch() {
 	}
 
 	gen := q.gen
-	go func() {
-		for attempt := 0; ; attempt++ {
-			ctx, cancel := context.WithTimeout(context.Background(), listTimeout)
-			queue, resolved, err := e.PlayQueue(ctx)
-			cancel()
+	pollCtx, cancel := context.WithCancel(context.Background())
+	q.cancel = cancel
 
-			done := err != nil || resolved || attempt >= tracksPollLimit
-			stale := mainthread.Wait2(func() bool {
-				if q.gen != gen || q.w.engine != e {
-					return true
+	go func() {
+		defer cancel()
+		lastResolved, stalled := -1, 0
+
+		for attempt := 0; ; attempt++ {
+			reqCtx, reqCancel := context.WithTimeout(pollCtx, listTimeout)
+			queue, resolved, err := e.PlayQueue(reqCtx)
+			reqCancel()
+			if pollCtx.Err() != nil {
+				return
+			}
+
+			if err == nil && queue != nil {
+				count := countQueueMetadata(queue)
+				if count == lastResolved {
+					stalled++
+				} else {
+					lastResolved, stalled = count, 0
+				}
+			}
+
+			done := err != nil || resolved || attempt >= tracksPollLimit || stalled >= tracksPollStallLimit
+			mainthread.Start(func() {
+				if q.gen != gen || q.w.engine != e || q.w.quitting {
+					return
 				}
 				switch {
 				case errors.Is(err, daemon.ErrNoSession):
@@ -108,23 +149,42 @@ func (q *queuePanel) fetch() {
 				case err != nil:
 					q.w.log.Warn("loading play queue", "error", err)
 				default:
+					if q.w.restoringSession && (queue == nil || queue.Current == nil) {
+						return
+					}
 					q.show(queue)
+					if queue != nil && queue.Current != nil {
+						q.w.scheduleSavePlaybackSession()
+					}
 				}
-				return false
 			})
-			if stale || done {
+			if done {
 				return
 			}
 
-			time.Sleep(tracksPollInterval)
+			timer := time.NewTimer(tracksPollInterval)
+			select {
+			case <-pollCtx.Done():
+				timer.Stop()
+				return
+			case <-timer.C:
+			}
 		}
 	}()
 }
 
 // show replaces the panel contents with queue, keeping the scroll position.
 func (q *queuePanel) show(queue *model.PlayQueue) {
+	if samePlayQueue(q.last, queue) {
+		return
+	}
+	q.last = queue
+
 	scroll := q.tree.VerticalScrollBar()
 	pos := scroll.Value()
+
+	q.tree.SetUpdatesEnabled(false)
+	defer q.tree.SetUpdatesEnabled(true)
 
 	q.tree.Clear()
 	if queue == nil || queue.Current == nil {
@@ -134,10 +194,8 @@ func (q *queuePanel) show(queue *model.PlayQueue) {
 
 	q.addGroup("Now playing")
 	current := q.addTrack(*queue.Current)
-	bold := current.Font(queueColTitle)
-	bold.SetBold(true)
 	for col := range 3 {
-		current.SetFont(col, bold)
+		current.SetFont(col, q.boldFont)
 	}
 
 	if len(queue.Queued) > 0 {
@@ -158,10 +216,7 @@ func (q *queuePanel) show(queue *model.PlayQueue) {
 		}
 		if !queue.Complete {
 			more := q.addGroup("More tracks load as playback continues")
-			font := more.Font(queueColTitle)
-			font.SetBold(false)
-			font.SetItalic(true)
-			more.SetFont(queueColTitle, font)
+			more.SetFont(queueColTitle, q.italicFont)
 		}
 	}
 
@@ -184,9 +239,7 @@ func (q *queuePanel) contextName(queue *model.PlayQueue) string {
 func (q *queuePanel) addGroup(title string) *qt.QTreeWidgetItem {
 	item := qt.NewQTreeWidgetItem2([]string{title})
 	item.SetFlags(qt.ItemIsEnabled)
-	font := item.Font(queueColTitle)
-	font.SetBold(true)
-	item.SetFont(queueColTitle, font)
+	item.SetFont(queueColTitle, q.boldFont)
 	q.tree.AddTopLevelItem(item)
 	item.SetFirstColumnSpanned(true)
 	return item
@@ -202,7 +255,9 @@ func (q *queuePanel) addTrack(t model.Track) *qt.QTreeWidgetItem {
 	}
 
 	item := qt.NewQTreeWidgetItem2([]string{name, t.ArtistNames(), duration})
-	item.SetData(queueColTitle, int(qt.UserRole), qt.NewQVariant14(t.URI))
+	v := qt.NewQVariant14(t.URI)
+	item.SetData(queueColTitle, int(qt.UserRole), v)
+	v.Delete()
 	item.SetTextAlignment2(queueColDuration, qt.AlignRight|qt.AlignVCenter)
 	q.tree.AddTopLevelItem(item)
 	return item
@@ -217,4 +272,60 @@ func (q *queuePanel) skipTo(item *qt.QTreeWidgetItem) {
 	}
 
 	q.w.command(func(e *engine.Engine, ctx context.Context) error { return e.SkipTo(ctx, uri) })
+}
+
+func countQueueMetadata(q *model.PlayQueue) int {
+	n := 0
+	if q.Current != nil && q.Current.Name != "" {
+		n++
+	}
+	for _, t := range q.Queued {
+		if t.Name != "" {
+			n++
+		}
+	}
+	for _, t := range q.Next {
+		if t.Name != "" {
+			n++
+		}
+	}
+	return n
+}
+
+func samePlayQueue(a, b *model.PlayQueue) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	if a.ContextURI != b.ContextURI || a.ContextName != b.ContextName ||
+		a.Shuffle != b.Shuffle || a.Complete != b.Complete {
+		return false
+	}
+	if (a.Current == nil) != (b.Current == nil) {
+		return false
+	}
+	if a.Current != nil && !sameTrackRow(*a.Current, *b.Current) {
+		return false
+	}
+	if len(a.Queued) != len(b.Queued) || len(a.Next) != len(b.Next) {
+		return false
+	}
+	for i := range a.Queued {
+		if !sameTrackRow(a.Queued[i], b.Queued[i]) {
+			return false
+		}
+	}
+	for i := range a.Next {
+		if !sameTrackRow(a.Next[i], b.Next[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+func sameTrackRow(a, b model.Track) bool {
+	return a.URI == b.URI &&
+		a.Name == b.Name &&
+		a.Album == b.Album &&
+		a.DurationMs == b.DurationMs &&
+		slices.Equal(a.Artists, b.Artists)
 }

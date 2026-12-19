@@ -20,7 +20,8 @@ type coverView struct {
 	album  *qt.QLabel
 	image  *qt.QLabel
 
-	// url is the cover on show, pixmap the full-size image once loaded.
+	// url is the cover on show (or being downloaded), pixmap the full-size
+	// image once loaded.
 	url    string
 	pixmap *qt.QPixmap
 }
@@ -70,9 +71,9 @@ func (c *coverView) show(track model.Track) {
 		return
 	}
 
-	c.title.SetText(track.Name + " · " + track.ArtistNames())
+	c.title.SetText(trackHeading(track))
 	c.album.SetText(track.Album)
-	if track.CoverURL == c.url && c.pixmap != nil {
+	if track.CoverURL == c.url && c.url != "" {
 		return
 	}
 	if track.CoverURL == "" {
@@ -80,7 +81,8 @@ func (c *coverView) show(track model.Track) {
 		return
 	}
 
-	c.url, c.pixmap = track.CoverURL, nil
+	c.releasePixmap()
+	c.url = track.CoverURL
 	c.image.Clear()
 
 	url := track.CoverURL
@@ -90,23 +92,41 @@ func (c *coverView) show(track model.Track) {
 		data, err := c.w.covers.get(ctx, url)
 
 		mainthread.Start(func() {
-			if c.url != url {
+			if c.url != url || c.w.quitting {
 				return
 			}
 			pixmap := qt.NewQPixmap()
 			if err != nil || !pixmap.LoadFromDataWithData(data) {
+				pixmap.Delete()
 				c.w.log.Warn("loading album cover", "url", url, "error", err)
 				c.setMessage("Couldn't load the album cover.")
 				return
 			}
+			c.releasePixmap()
 			c.pixmap = pixmap
 			c.fit()
 		})
 	}()
 }
 
+// hide drops the decoded full-size pixmap when the cover view is not on
+// screen; the compressed bytes stay in coverCache for instant re-opening.
+func (c *coverView) hide() {
+	c.url = ""
+	c.releasePixmap()
+	c.image.Clear()
+}
+
+func (c *coverView) releasePixmap() {
+	if c.pixmap != nil {
+		c.pixmap.Delete()
+		c.pixmap = nil
+	}
+}
+
 func (c *coverView) setMessage(text string) {
-	c.url, c.pixmap = "", nil
+	c.url = ""
+	c.releasePixmap()
 	c.image.Clear()
 	c.image.SetText(text)
 }
@@ -122,7 +142,10 @@ func (c *coverView) fit() {
 	}
 
 	dpr := c.image.DevicePixelRatioF()
-	px := int(float64(side) * dpr)
+	if dpr <= 0 {
+		dpr = 1
+	}
+	px := max(int(float64(side)*dpr), 1)
 	scaled := c.pixmap.Scaled3(px, px, qt.KeepAspectRatio, qt.SmoothTransformation)
 	scaled.SetDevicePixelRatio(dpr)
 	c.image.SetPixmap(scaled)

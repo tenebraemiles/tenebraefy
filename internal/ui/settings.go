@@ -11,6 +11,7 @@ import (
 	qt "github.com/mappu/miqt/qt6"
 	"github.com/mappu/miqt/qt6/mainthread"
 
+	"github.com/tenebraemiles/tenebraefy/internal/kf6"
 	"github.com/tenebraemiles/tenebraefy/internal/settings"
 )
 
@@ -33,56 +34,162 @@ func (w *Window) showSettings() {
 	}
 
 	dlg := qt.NewQDialog(w.window.QWidget)
-	dlg.SetWindowTitle("Settings")
+	dlg.SetWindowTitle("Settings — Tenebraefy")
 	dlg.SetAttribute(qt.WA_DeleteOnClose)
-	dlg.SetMinimumWidth(420)
+	dlg.SetMinimumWidth(480)
 	// The dialog is deleted once closed; results arriving later must not
 	// touch it.
 	closed := false
 	dlg.OnFinished(func(int) { closed = true })
+	dlg.OnDestroyed(func() { closed = true })
 
 	account := qt.NewQLabel3("Checking your Spotify account…")
 	account.SetWordWrap(true)
 
-	group := qt.NewQGroupBox3("Stream quality")
+	// --- Stream quality ---
+	qualityGroup := qt.NewQGroupBox3("Stream quality")
 	options := qt.NewQButtonGroup2(dlg.QObject)
-	groupLayout := qt.NewQVBoxLayout2()
+	qualityLayout := qt.NewQVBoxLayout2()
 	var radios []*qt.QRadioButton
 	for _, bitrate := range settings.Bitrates {
 		radio := qt.NewQRadioButton3(qualityLabel(bitrate))
 		radio.SetChecked(bitrate == prefs.Bitrate)
 		options.AddButton2(radio.QAbstractButton, bitrate)
-		groupLayout.AddWidget(radio.QWidget)
+		qualityLayout.AddWidget(radio.QWidget)
 		radios = append(radios, radio)
 	}
 	lossless := qt.NewQRadioButton3("Lossless (FLAC)")
 	lossless.SetEnabled(false)
 	lossless.SetToolTip("Lossless streams need a decryption component that tenebraefy does not include.")
-	groupLayout.AddWidget(lossless.QWidget)
+	qualityLayout.AddWidget(lossless.QWidget)
 	note := qt.NewQLabel3("Higher quality uses more data. Changes apply from the next track.")
 	note.SetWordWrap(true)
 	note.SetStyleSheet("color: palette(placeholder-text);")
-	groupLayout.AddWidget(note.QWidget)
-	group.SetLayout(groupLayout.QLayout)
+	qualityLayout.AddWidget(note.QWidget)
+	qualityGroup.SetLayout(qualityLayout.QLayout)
 
-	windowGroup := qt.NewQGroupBox3("Window")
-	toTray := qt.NewQCheckBox3("Minimize to the system tray")
-	toTray.SetChecked(prefs.MinimizeToTray)
-	toTray.SetToolTip("When minimized, the window leaves the taskbar and an icon in the system tray brings it back.")
-	if !w.tray.available() {
-		toTray.SetEnabled(false)
-		toTray.SetToolTip("Your desktop has no system tray to put the icon in.")
+	// --- Audio & Playback ---
+	audioGroup := qt.NewQGroupBox3("Audio & playback")
+	audioLayout := qt.NewQVBoxLayout2()
+
+	normCheck := qt.NewQCheckBox3("Normalize volume across tracks")
+	normCheck.SetChecked(!prefs.NormalisationDisabled)
+
+	albumGainCheck := qt.NewQCheckBox3("Use album loudness gain when normalizing")
+	albumGainCheck.SetChecked(prefs.NormalisationAlbumGain)
+	albumGainCheck.SetEnabled(!prefs.NormalisationDisabled)
+	normCheck.OnToggled(func(checked bool) { albumGainCheck.SetEnabled(checked) })
+
+	autoplayCheck := qt.NewQCheckBox3("Autoplay similar songs when your music ends")
+	autoplayCheck.SetChecked(!prefs.DisableAutoplay)
+
+	crossfadeRow := qt.NewQHBoxLayout2()
+	crossfadeRow.AddWidget(qt.NewQLabel3("Crossfade songs:").QWidget)
+	crossfadeSpin := qt.NewQSpinBox2()
+	crossfadeSpin.SetRange(0, settings.MaxCrossfadeMs/1000)
+	crossfadeSpin.SetSuffix(" s")
+	crossfadeSpin.SetValue(prefs.CrossfadeMs / 1000)
+	crossfadeRow.AddWidget(crossfadeSpin.QWidget)
+	crossfadeRow.AddStretch()
+
+	audioNote := qt.NewQLabel3("Changing audio engine options reconnects playback.")
+	audioNote.SetWordWrap(true)
+	audioNote.SetStyleSheet("color: palette(placeholder-text);")
+
+	audioLayout.AddWidget(normCheck.QWidget)
+	audioLayout.AddWidget(albumGainCheck.QWidget)
+	audioLayout.AddWidget(autoplayCheck.QWidget)
+	audioLayout.AddLayout(crossfadeRow.QLayout)
+	audioLayout.AddWidget(audioNote.QWidget)
+	audioGroup.SetLayout(audioLayout.QLayout)
+
+	// --- Lyrics ---
+	lyricsGroup := qt.NewQGroupBox3("Lyrics")
+	lyricsLayout := qt.NewQVBoxLayout2()
+
+	lyricsOffsetRow := qt.NewQHBoxLayout2()
+	lyricsOffsetRow.AddWidget(qt.NewQLabel3("Sync offset:").QWidget)
+	lyricsOffsetSpin := qt.NewQSpinBox2()
+	lyricsOffsetSpin.SetRange(settings.MinLyricsOffsetMs, settings.MaxLyricsOffsetMs)
+	lyricsOffsetSpin.SetSingleStep(50)
+	lyricsOffsetSpin.SetSuffix(" ms")
+	lyricsOffsetSpin.SetValue(prefs.LyricsOffsetMs)
+	lyricsOffsetSpin.SetToolTip("Positive values highlight lyric lines earlier; negative values highlight them later.")
+	lyricsOffsetRow.AddWidget(lyricsOffsetSpin.QWidget)
+	lyricsOffsetRow.AddStretch()
+
+	chosenLyricsFont := prefs.LyricsFont
+	defaultLyricsFont := w.lyrics.defaultLyricsFont()
+	dlg.OnDestroyed(func() { defaultLyricsFont.Delete() })
+
+	lyricsFontRow := qt.NewQHBoxLayout2()
+	lyricsFontRow.AddWidget(qt.NewQLabel3("Font:").QWidget)
+	lyricsFontLabel := qt.NewQLabel3(describeLyricsFont(chosenLyricsFont, defaultLyricsFont))
+	lyricsFontLabel.SetStyleSheet("color: palette(placeholder-text);")
+	lyricsFontRow.AddWidget2(lyricsFontLabel.QWidget, 1)
+
+	chooseFontBtn := qt.NewQPushButton3("Choose…")
+	if ic := qt.QIcon_FromTheme("preferences-desktop-font"); !ic.IsNull() {
+		chooseFontBtn.SetIcon(ic)
 	}
+	resetFontBtn := qt.NewQPushButton3("Reset")
+	resetFontBtn.SetEnabled(chosenLyricsFont != "")
+
+	chooseFontBtn.OnClicked(func() {
+		initFont := w.lyrics.buildLyricsFont(chosenLyricsFont)
+		defer initFont.Delete()
+		var ok bool
+		picked := qt.QFontDialog_GetFont5(&ok, initFont, dlg.QWidget, "Choose Lyrics Font")
+		if !ok {
+			return
+		}
+		chosenLyricsFont = picked.ToString()
+		lyricsFontLabel.SetText(describeLyricsFont(chosenLyricsFont, defaultLyricsFont))
+		resetFontBtn.SetEnabled(true)
+	})
+	resetFontBtn.OnClicked(func() {
+		chosenLyricsFont = ""
+		lyricsFontLabel.SetText(describeLyricsFont("", defaultLyricsFont))
+		resetFontBtn.SetEnabled(false)
+	})
+
+	lyricsFontRow.AddWidget(chooseFontBtn.QWidget)
+	lyricsFontRow.AddWidget(resetFontBtn.QWidget)
+
+	lyricsLayout.AddLayout(lyricsOffsetRow.QLayout)
+	lyricsLayout.AddLayout(lyricsFontRow.QLayout)
+	lyricsGroup.SetLayout(lyricsLayout.QLayout)
+
+	// --- Desktop (KDE) ---
+	windowGroup := qt.NewQGroupBox3("Desktop & KDE integration")
+	toTray := qt.NewQCheckBox3("Keep playing in the KDE system tray when the window is closed or minimized")
+	toTray.SetChecked(prefs.MinimizeToTray)
+	toTray.SetToolTip("Closing or minimizing hides the window and playback continues. " +
+		"Left-click the tray icon to show the window, middle-click to play/pause, or scroll to adjust volume.")
+
+	notifyCheck := qt.NewQCheckBox3("Show a KDE desktop notification when the song changes while hidden")
+	notifyCheck.SetChecked(prefs.TrackNotifications)
+
 	windowLayout := qt.NewQVBoxLayout2()
 	windowLayout.AddWidget(toTray.QWidget)
+	windowLayout.AddWidget(notifyCheck.QWidget)
 	windowGroup.SetLayout(windowLayout.QLayout)
 
 	buttons := qt.NewQDialogButtonBox4(qt.QDialogButtonBox__Ok | qt.QDialogButtonBox__Cancel)
 	buttons.OnRejected(dlg.Reject)
 	buttons.OnAccepted(func() {
 		chosen := prefs
-		chosen.Bitrate = options.CheckedId()
+		if bitrate := options.CheckedId(); bitrate > 0 {
+			chosen.Bitrate = bitrate
+		}
+		chosen.NormalisationDisabled = !normCheck.IsChecked()
+		chosen.NormalisationAlbumGain = albumGainCheck.IsChecked()
+		chosen.DisableAutoplay = !autoplayCheck.IsChecked()
+		chosen.CrossfadeMs = crossfadeSpin.Value() * 1000
+		chosen.LyricsOffsetMs = lyricsOffsetSpin.Value()
+		chosen.LyricsFont = chosenLyricsFont
 		chosen.MinimizeToTray = toTray.IsChecked()
+		chosen.TrackNotifications = notifyCheck.IsChecked()
 		if chosen != prefs {
 			w.saveSettings(prefs, chosen)
 		}
@@ -91,7 +198,9 @@ func (w *Window) showSettings() {
 
 	layout := qt.NewQVBoxLayout2()
 	layout.AddWidget(account.QWidget)
-	layout.AddWidget(group.QWidget)
+	layout.AddWidget(qualityGroup.QWidget)
+	layout.AddWidget(audioGroup.QWidget)
+	layout.AddWidget(lyricsGroup.QWidget)
 	layout.AddWidget(windowGroup.QWidget)
 	layout.AddWidget(buttons.QWidget)
 	dlg.SetLayout(layout.QLayout)
@@ -138,16 +247,35 @@ const notLoggedIn = "Log in to see what your account allows. " +
 // changed from old.
 func (w *Window) saveSettings(old, chosen settings.Settings) {
 	if err := settings.Save(w.configDir, chosen); err != nil {
-		qt.QMessageBox_Critical(w.window.QWidget, "tenebraefy", "Failed to save the settings:\n\n"+err.Error())
+		w.banner.Show(kf6.MessageError, "Failed to save settings: "+err.Error())
+		return
+	}
+
+	w.trackNotifications = chosen.TrackNotifications
+	if chosen.LyricsOffsetMs != old.LyricsOffsetMs {
+		w.lyrics.setOffset(chosen.LyricsOffsetMs, false)
+	}
+	if chosen.LyricsFont != old.LyricsFont {
+		w.lyrics.setFont(chosen.LyricsFont, false)
+	}
+	if chosen.MinimizeToTray != old.MinimizeToTray {
+		w.tray.setEnabled(chosen.MinimizeToTray)
+	}
+
+	engineRestartNeeded := chosen.NormalisationDisabled != old.NormalisationDisabled ||
+		chosen.NormalisationAlbumGain != old.NormalisationAlbumGain ||
+		chosen.CrossfadeMs != old.CrossfadeMs ||
+		chosen.DisableAutoplay != old.DisableAutoplay
+
+	if engineRestartNeeded {
+		w.statusFor("Reconnecting playback engine to apply audio settings…", 5*time.Second)
+		w.restartEngine(false)
 		return
 	}
 
 	if chosen.Bitrate != old.Bitrate {
 		w.statusFor("Stream quality set to "+qualityLabel(chosen.Bitrate)+". It applies from the next track.", 5*time.Second)
 		w.applyStreamQuality(chosen.Bitrate)
-	}
-	if chosen.MinimizeToTray != old.MinimizeToTray {
-		w.tray.setEnabled(chosen.MinimizeToTray)
 	}
 }
 
@@ -165,7 +293,11 @@ func (w *Window) applyStreamQuality(bitrate int) {
 
 		err := e.SetStreamQuality(ctx, bitrate)
 		if err != nil && !errors.Is(err, daemon.ErrNoSession) {
-			mainthread.Start(func() { w.reportError(err) })
+			mainthread.Start(func() {
+				if w.engine == e && !w.quitting {
+					w.reportError(err)
+				}
+			})
 		}
 	}()
 }

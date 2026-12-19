@@ -1,0 +1,177 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (e.g. v0.1.0)'
+        required: true
+        default: 'v0.1.0'
+
+permissions:
+  contents: write
+
+jobs:
+  arch:
+    name: Arch Linux (.pkg.tar.zst)
+    runs-on: ubuntu-latest
+    container:
+      image: archlinux:latest
+    steps:
+      - name: Install build dependencies
+        run: |
+          pacman -Syu --noconfirm --needed \
+            base-devel git go pkgconf \
+            qt6-base kcoreaddons kiconthemes kcolorscheme kconfig \
+            kconfigwidgets knotifications kstatusnotifieritem kwidgetsaddons \
+            kxmlgui kdbusaddons kcrash alsa-lib flac libogg libvorbis
+      - uses: actions/checkout@v4
+      - name: Resolve version
+        id: ver
+        run: |
+          TAG="${{ github.event.inputs.tag || github.ref_name }}"
+          echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
+      - name: Build Arch package
+        run: |
+          useradd -m builder
+          mkdir -p /build/arch dist
+          cp packaging/arch/PKGBUILD /build/arch/PKGBUILD
+          sed -i "s/^pkgver=.*/pkgver=${{ steps.ver.outputs.version }}/" /build/arch/PKGBUILD
+          chown -R builder:builder /build
+          su - builder -c "cd /build/arch && TENEBRAEFY_LOCAL_SRC='${GITHUB_WORKSPACE}' makepkg -sf --noconfirm"
+          cp /build/arch/tenebraefy-*.pkg.tar.zst dist/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: arch-pkg
+          path: dist/tenebraefy-*.pkg.tar.zst
+
+  fedora:
+    name: Fedora (.rpm)
+    runs-on: ubuntu-latest
+    container:
+      image: fedora:latest
+    steps:
+      - name: Install build dependencies
+        run: |
+          dnf install -y \
+            git curl tar rpm-build gcc-c++ pkgconf-pkg-config \
+            qt6-qtbase-devel \
+            kf6-kcoreaddons-devel kf6-kiconthemes-devel kf6-kcolorscheme-devel \
+            kf6-kconfig-devel kf6-kconfigwidgets-devel kf6-knotifications-devel \
+            kf6-kstatusnotifieritem-devel kf6-kwidgetsaddons-devel kf6-kxmlgui-devel \
+            kf6-kdbusaddons-devel kf6-kcrash-devel \
+            alsa-lib-devel flac-devel libogg-devel libvorbis-devel
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Resolve version
+        id: ver
+        run: |
+          TAG="${{ github.event.inputs.tag || github.ref_name }}"
+          echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
+      - name: Build Fedora RPM
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          VER="${{ steps.ver.outputs.version }}"
+          mkdir -p ~/rpmbuild/{SOURCES,SPECS,RPMS} dist
+          git archive --format=tar.gz --prefix="tenebraefy-${VER}/" HEAD > ~/rpmbuild/SOURCES/tenebraefy-${VER}.tar.gz
+          cp packaging/rpm/tenebraefy.spec ~/rpmbuild/SPECS/tenebraefy.spec
+          rpmbuild -bb --define "_version ${VER}" ~/rpmbuild/SPECS/tenebraefy.spec
+          cp ~/rpmbuild/RPMS/x86_64/tenebraefy-*.rpm dist/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fedora-rpm
+          path: dist/tenebraefy-*.rpm
+
+  debian:
+    name: Debian / Ubuntu (.deb)
+    runs-on: ubuntu-latest
+    container:
+      image: debian:trixie
+    steps:
+      - name: Install build dependencies
+        run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            ca-certificates curl git build-essential pkg-config dpkg-dev \
+            qt6-base-dev \
+            libkf6coreaddons-dev libkf6iconthemes-dev libkf6colorscheme-dev \
+            libkf6config-dev libkf6configwidgets-dev libkf6notifications-dev \
+            libkf6statusnotifieritem-dev libkf6widgetsaddons-dev libkf6xmlgui-dev \
+            libkf6dbusaddons-dev libkf6crash-dev \
+            libasound2-dev libflac-dev libogg-dev libvorbis-dev
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Resolve version
+        id: ver
+        run: |
+          TAG="${{ github.event.inputs.tag || github.ref_name }}"
+          echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
+      - name: Build Debian/Ubuntu DEB
+        run: bash packaging/deb/build-deb.sh "${{ steps.ver.outputs.version }}" dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: debian-deb
+          path: dist/tenebraefy_*.deb
+
+  appimage:
+    name: AppImage (.AppImage)
+    runs-on: ubuntu-latest
+    container:
+      image: debian:trixie
+    steps:
+      - name: Install build dependencies
+        run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            ca-certificates curl file git build-essential pkg-config patchelf \
+            desktop-file-utils qt6-base-dev qt6-base-dev-tools qt6-wayland \
+            libqt6svg6 breeze-icon-theme \
+            libkf6coreaddons-dev libkf6iconthemes-dev libkf6colorscheme-dev \
+            libkf6config-dev libkf6configwidgets-dev libkf6notifications-dev \
+            libkf6statusnotifieritem-dev libkf6widgetsaddons-dev libkf6xmlgui-dev \
+            libkf6dbusaddons-dev libkf6crash-dev \
+            libasound2-dev libflac-dev libogg-dev libvorbis-dev
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Resolve version
+        id: ver
+        run: |
+          TAG="${{ github.event.inputs.tag || github.ref_name }}"
+          echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
+      - name: Build AppImage
+        run: bash packaging/appimage/build-appimage.sh "${{ steps.ver.outputs.version }}" dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: appimage
+          path: dist/Tenebraefy-*.AppImage
+
+  release:
+    name: Publish GitHub Release
+    needs: [arch, fedora, debian, appimage]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+      - name: Generate SHA256SUMS
+        run: |
+          cd release-assets
+          sha256sum * > SHA256SUMS.txt
+          ls -lh
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.event.inputs.tag || github.ref_name }}
+          name: Tenebraefy ${{ github.event.inputs.tag || github.ref_name }}
+          generate_release_notes: true
+          files: release-assets/*

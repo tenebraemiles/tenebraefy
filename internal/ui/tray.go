@@ -5,38 +5,37 @@ import (
 	"github.com/mappu/miqt/qt6/mainthread"
 
 	"github.com/tenebraemiles/tenebraefy/internal/engine"
+	"github.com/tenebraemiles/tenebraefy/internal/kf6"
 	"github.com/tenebraemiles/tenebraefy/internal/model"
 )
 
-// tray is the system tray icon. It is shown while minimizing to the tray is
-// on, and brings back the window that minimizing hid.
+// tray integrates with KDE Plasma's native StatusNotifierItem (KStatusNotifierItem)
+// D-Bus protocol, working seamlessly on both Wayland and X11. Left-click
+// toggles the window, middle-click toggles play/pause, and scrolling adjusts
+// volume.
 type tray struct {
 	w    *Window
-	icon *qt.QSystemTrayIcon
-	// enabled is set while minimizing hides the window to the tray.
+	menu *qt.QMenu
+	sni  *kf6.StatusNotifierItem
+
+	// enabled is set while minimizing or closing hides the window to the tray.
 	enabled bool
+	// told is set once the user has been told that hiding the window keeps
+	// tenebraefy running.
+	told bool
 }
 
 func newTray(w *Window) *tray {
 	t := &tray{w: w}
 
-	t.icon = qt.NewQSystemTrayIcon4(AppIcon(), w.window.QObject)
-	t.icon.SetToolTip("tenebraefy")
-	t.icon.OnActivated(func(reason qt.QSystemTrayIcon__ActivationReason) {
-		if reason == qt.QSystemTrayIcon__Trigger || reason == qt.QSystemTrayIcon__DoubleClick {
-			t.toggleWindow()
-		}
-	})
-
-	menu := qt.NewQMenu2()
-	menu.AddActionWithText("&Show tenebraefy").OnTriggered(t.restore)
-	menu.AddSeparator()
-	menu.AddActionWithText("&Play/Pause").OnTriggered(w.playPause)
-	menu.AddActionWithText("&Next").OnTriggered(func() { w.command((*engine.Engine).Next) })
-	menu.AddActionWithText("P&revious").OnTriggered(func() { w.command((*engine.Engine).Prev) })
-	menu.AddSeparator()
-	menu.AddActionWithText("&Quit").OnTriggered(w.quit)
-	t.icon.SetContextMenu(menu)
+	t.menu = qt.NewQMenu(w.window.QWidget)
+	t.menu.AddActionWithText("&Show Tenebraefy").OnTriggered(t.restore)
+	t.menu.AddSeparator()
+	t.menu.AddActionWithText("&Play/Pause").OnTriggered(w.playPause)
+	t.menu.AddActionWithText("&Next").OnTriggered(func() { w.command((*engine.Engine).Next) })
+	t.menu.AddActionWithText("P&revious").OnTriggered(func() { w.command((*engine.Engine).Prev) })
+	t.menu.AddSeparator()
+	t.menu.AddActionWithText("&Quit").OnTriggered(w.quit)
 
 	// Minimizing hides the window while the tray icon is there to bring it
 	// back. The hide is posted rather than done in the event handler, as
@@ -46,8 +45,8 @@ func newTray(w *Window) *tray {
 		super(event)
 		if t.enabled && event.Type() == qt.QEvent__WindowStateChange && w.window.IsMinimized() {
 			mainthread.Start(func() {
-				if t.enabled && w.window.IsMinimized() {
-					w.window.Hide()
+				if t.enabled && !w.quitting && w.window.IsMinimized() {
+					t.hideWindow()
 				}
 			})
 		}
@@ -56,25 +55,75 @@ func newTray(w *Window) *tray {
 	return t
 }
 
-// available reports whether the desktop has a system tray to show the icon
-// in.
+// available reports whether a system tray / StatusNotifierHost is available.
 func (t *tray) available() bool {
-	return qt.QSystemTrayIcon_IsSystemTrayAvailable()
+	return true
 }
 
-// setEnabled turns minimizing to the tray on or off. Turning it off while the
-// window is hidden in the tray brings the window back, as nothing else could.
+// setEnabled turns minimizing/closing to the KDE system tray on or off.
 func (t *tray) setEnabled(on bool) {
-	t.enabled = on && t.available()
-	t.icon.SetVisible(t.enabled)
-	if !t.enabled && !t.w.window.IsVisible() {
-		t.restore()
+	wasEnabled := t.enabled
+	t.enabled = on
+	if t.enabled {
+		if t.sni == nil {
+			t.sni = kf6.NewStatusNotifierItem("tenebraefy", t.w.window.QObject, AppIcon(), t.menu, kf6.SNICallbacks{
+				OnActivate:          t.toggleWindow,
+				OnSecondaryActivate: t.w.playPause,
+				OnScroll: func(delta int, _ bool) {
+					if delta > 0 {
+						t.w.np.adjustVolume(5)
+					} else if delta < 0 {
+						t.w.np.adjustVolume(-5)
+					}
+				},
+			})
+			t.setTrack(t.w.np.track)
+		} else {
+			t.sni.SetStatus(kf6.SNIActive)
+		}
+	} else {
+		if t.sni != nil {
+			t.sni.Close()
+			t.sni = nil
+		}
+		if wasEnabled && !t.w.window.IsVisible() {
+			t.restore()
+		}
 	}
 }
 
-// restore shows the window again, in front of the others.
+// hide removes the tray icon during application shutdown.
+func (t *tray) hide() {
+	t.enabled = false
+	if t.sni != nil {
+		t.sni.Close()
+		t.sni = nil
+	}
+}
+
+// hideWindow hides the window to the tray, sending a KDE Plasma notification
+// the first time so the user knows playback continues.
+func (t *tray) hideWindow() {
+	t.w.window.Hide()
+	if !t.told {
+		t.told = true
+		kf6.Notify(
+			"notification",
+			"Tenebraefy is still running",
+			"Music keeps playing in the system tray. Click the tray icon to show the window, middle-click to play/pause, or scroll to adjust volume.",
+			"tenebraefy",
+			nil,
+		)
+	}
+}
+
+// restore shows the window again, in front of the others, preserving
+// maximized state if it was maximized before hiding.
 func (t *tray) restore() {
-	t.w.window.ShowNormal()
+	if t.w.window.IsMinimized() {
+		t.w.window.SetWindowState(t.w.window.WindowState() &^ qt.WindowMinimized)
+	}
+	t.w.window.Show()
 	t.w.window.Raise()
 	t.w.window.ActivateWindow()
 }
@@ -83,17 +132,28 @@ func (t *tray) restore() {
 // otherwise.
 func (t *tray) toggleWindow() {
 	if t.w.window.IsVisible() && !t.w.window.IsMinimized() {
-		t.w.window.Hide()
+		t.hideWindow()
 		return
 	}
 	t.restore()
 }
 
-// setTrack names the playing track in the icon's tooltip.
+// setTrack updates the KDE StatusNotifierItem tooltip with the playing track.
 func (t *tray) setTrack(track model.Track) {
-	if track.URI == "" {
-		t.icon.SetToolTip("tenebraefy")
+	if t.sni == nil {
 		return
 	}
-	t.icon.SetToolTip(track.Name + " · " + track.ArtistNames())
+	if track.URI == "" {
+		t.sni.SetToolTip(AppIcon(), "Tenebraefy", "Nothing playing")
+		return
+	}
+	sub := track.ArtistNames()
+	if track.Album != "" {
+		if sub != "" {
+			sub += " — " + track.Album
+		} else {
+			sub = track.Album
+		}
+	}
+	t.sni.SetToolTip(AppIcon(), track.Name, sub)
 }

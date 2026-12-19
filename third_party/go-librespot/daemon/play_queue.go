@@ -96,11 +96,17 @@ func (p *AppPlayer) handlePlayQueue(req ApiRequest) (any, error) {
 					current := item(order.Current)
 					resp.Current = &current
 				}
-				for _, track := range order.Queue {
-					resp.Queue = append(resp.Queue, item(track))
+				if len(order.Queue) > 0 {
+					resp.Queue = make([]ApiPlayQueueItem, 0, len(order.Queue))
+					for _, track := range order.Queue {
+						resp.Queue = append(resp.Queue, item(track))
+					}
 				}
-				for _, track := range order.Next {
-					resp.Next = append(resp.Next, item(track))
+				if len(order.Next) > 0 {
+					resp.Next = make([]ApiPlayQueueItem, 0, len(order.Next))
+					for _, track := range order.Next {
+						resp.Next = append(resp.Next, item(track))
+					}
 				}
 
 				p.scheduleMetaSweep(missing, "play queue")

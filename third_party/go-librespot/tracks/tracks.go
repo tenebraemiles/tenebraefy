@@ -206,14 +206,20 @@ func (tl *List) PlayOrder() *PlayOrder {
 	}
 
 	order.Current = cloneProvided(tl.CurrentTrack())
-	for _, track := range tl.UpcomingQueue() {
-		order.Queue = append(order.Queue, cloneProvided(librespot.ContextTrackToProvidedTrack(tl.ctx.Type(), track)))
+	upcoming := tl.UpcomingQueue()
+	if len(upcoming) > 0 {
+		order.Queue = make([]*connectpb.ProvidedTrack, 0, len(upcoming))
+		for _, track := range upcoming {
+			order.Queue = append(order.Queue, cloneProvided(librespot.ContextTrackToProvidedTrack(tl.ctx.Type(), track)))
+		}
 	}
 
 	// While the queue plays, the context stays where it was left and carries
 	// on from the track after it.
-	if tl.tracks.pos >= 0 {
-		for _, item := range tl.tracks.list[tl.tracks.pos+1:] {
+	if tl.tracks.pos >= 0 && tl.tracks.pos+1 < len(tl.tracks.list) {
+		rest := tl.tracks.list[tl.tracks.pos+1:]
+		order.Next = make([]*connectpb.ProvidedTrack, 0, len(rest))
+		for _, item := range rest {
 			order.Next = append(order.Next, cloneProvided(librespot.ContextTrackToProvidedTrack(tl.ctx.Type(), item.item)))
 		}
 	}

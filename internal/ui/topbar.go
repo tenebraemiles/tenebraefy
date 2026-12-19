@@ -10,12 +10,15 @@ import (
 
 const avatarSize = 32
 
-// topBar runs across the top of the window: the account button, whose menu
-// holds the application's commands, and the application name.
+// topBar runs across the top of the window: the account button (whose menu
+// holds the application's commands), Back/Forward navigation buttons, and the
+// application name.
 type topBar struct {
-	widget *qt.QWidget
-	avatar *qt.QToolButton
-	menu   *qt.QMenu
+	widget  *qt.QWidget
+	avatar  *qt.QToolButton
+	back    *qt.QToolButton
+	forward *qt.QToolButton
+	menu    *qt.QMenu
 	// account heads the menu with the name of the logged-in user.
 	account *qt.QAction
 }
@@ -23,18 +26,31 @@ type topBar struct {
 func newTopBar() *topBar {
 	t := &topBar{widget: qt.NewQWidget2()}
 
-	t.menu = qt.NewQMenu2()
+	t.menu = qt.NewQMenu(t.widget)
 	t.account = t.menu.AddSection("Not logged in")
 
 	t.avatar = qt.NewQToolButton2()
-	t.avatar.SetIconSize(qt.NewQSize2(avatarSize, avatarSize))
+	iconSize := qt.NewQSize2(avatarSize, avatarSize)
+	t.avatar.SetIconSize(iconSize)
+	iconSize.Delete()
 	t.avatar.SetAutoRaise(true)
 	t.avatar.SetMenu(t.menu)
 	t.avatar.SetPopupMode(qt.QToolButton__InstantPopup)
-	t.avatar.SetToolTip("Account and settings")
+	t.avatar.SetToolTip("Account, theme and settings")
 	// The picture is the button: no frame around it, no menu arrow beside it.
 	t.avatar.SetStyleSheet("QToolButton { border: none; padding: 2px; } " +
 		"QToolButton::menu-indicator { image: none; width: 0; }")
+
+	navBtn := func(themeIcon, fallback, tip string) *qt.QToolButton {
+		b := qt.NewQToolButton2()
+		setThemeIcon(b, themeIcon, fallback)
+		b.SetToolTip(tip)
+		b.SetAutoRaise(true)
+		b.SetEnabled(false)
+		return b
+	}
+	t.back = navBtn("go-previous", "←", "Back (Alt+Left)")
+	t.forward = navBtn("go-next", "→", "Forward (Alt+Right)")
 
 	logo := qt.NewQLabel2()
 	logo.SetPixmap(AppIcon().PixmapWithExtent(28))
@@ -49,6 +65,9 @@ func newTopBar() *topBar {
 	leftLayout := qt.NewQHBoxLayout2()
 	leftLayout.SetContentsMargins(0, 0, 0, 0)
 	leftLayout.AddWidget(t.avatar.QWidget)
+	leftLayout.AddSpacing(8)
+	leftLayout.AddWidget(t.back.QWidget)
+	leftLayout.AddWidget(t.forward.QWidget)
 	leftLayout.AddStretch()
 	left.SetLayout(leftLayout.QLayout)
 
@@ -75,25 +94,34 @@ func (t *topBar) setProfile(name string, picture []byte) {
 	var image *qt.QPixmap
 	if picture != nil {
 		image = qt.NewQPixmap()
+		defer image.Delete()
 		if !image.LoadFromDataWithData(picture) {
 			image = nil
 		}
 	}
 	dpr := t.widget.DevicePixelRatioF()
-	t.avatar.SetIcon(qt.NewQIcon2(roundAvatar(image, name, avatarSize, dpr)))
+	if dpr <= 0 {
+		dpr = 1
+	}
+	icon := qt.NewQIcon2(roundAvatar(image, name, avatarSize, dpr))
+	defer icon.Delete()
+	t.avatar.SetIcon(icon)
 }
 
 // roundAvatar draws picture cropped to a circle, or without one the initial
 // of name on a colour picked from it, size logical pixels wide.
 func roundAvatar(picture *qt.QPixmap, name string, size int, dpr float64) *qt.QPixmap {
-	px := int(float64(size)*dpr + 0.5)
+	px := max(int(float64(size)*dpr+0.5), 1)
 	img := qt.NewQImage3(px, px, qt.QImage__Format_ARGB32_Premultiplied)
+	defer img.Delete()
 	img.Fill2(qt.Transparent)
 
 	p := qt.NewQPainter2(img.QPaintDevice)
+	defer p.Delete()
 	p.SetRenderHint(qt.QPainter__Antialiasing)
 	p.SetRenderHint(qt.QPainter__SmoothPixmapTransform)
 	circle := qt.NewQPainterPath()
+	defer circle.Delete()
 	circle.AddEllipse2(0, 0, float64(px), float64(px))
 	p.SetClipPath(circle)
 
@@ -103,14 +131,19 @@ func roundAvatar(picture *qt.QPixmap, name string, size int, dpr float64) *qt.QP
 		p.DrawPixmap11((px-scaled.Width())/2, (px-scaled.Height())/2, scaled.Width(), scaled.Height(), scaled)
 	} else {
 		p.SetPenWithStyle(qt.NoPen)
-		p.SetBrush(qt.NewQBrush3(avatarColor(name)))
+		brush := qt.NewQBrush3(avatarColor(name))
+		p.SetBrush(brush)
+		brush.Delete()
 		p.DrawEllipse2(0, 0, px, px)
 
 		font := qt.NewQFont()
 		font.SetBold(true)
-		font.SetPixelSize(px / 2)
+		font.SetPixelSize(max(px/2, 1))
 		p.SetFont(font)
-		p.SetPen(qt.NewQColor2(qt.White))
+		font.Delete()
+		penColor := qt.NewQColor2(qt.White)
+		p.SetPen(penColor)
+		penColor.Delete()
 		p.DrawText7(0, 0, px, px, int(qt.AlignCenter), initial(name))
 	}
 	p.End()
@@ -133,7 +166,7 @@ func initial(name string) string {
 // avatarColor picks a muted colour from name, the same one every time.
 func avatarColor(name string) *qt.QColor {
 	if name == "" {
-		return qt.NewQColor3(0x55, 0x55, 0x66)
+		return qt.QColor_FromRgb2(0x55, 0x55, 0x66)
 	}
 	h := fnv.New32a()
 	_, _ = h.Write([]byte(name))

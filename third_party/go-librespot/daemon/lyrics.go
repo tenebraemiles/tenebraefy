@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	librespot "github.com/devgianlu/go-librespot"
@@ -10,8 +11,9 @@ import (
 )
 
 // ApiRequestTypeLyrics asks for the lyrics of the track whose URI is the
-// request data, a string. It is answered with a *spclient.Lyrics, or with
-// ErrNotFound when the track has no lyrics.
+// request data, a string. It is answered with a *spclient.Lyrics, with
+// ErrNotFound when the track has no lyrics, or with ErrForbidden when the
+// endpoint refuses the session.
 const ApiRequestTypeLyrics ApiRequestType = "lyrics"
 
 // lyricsTimeout bounds a lyrics fetch made on behalf of an API caller.
@@ -30,11 +32,14 @@ func (p *AppPlayer) handleLyrics(req ApiRequest) (any, error) {
 	spc := p.sess.Spclient()
 	p.goDetached(lyricsTimeout, func(ctx context.Context) {
 		lyrics, err := spc.Lyrics(ctx, *id)
-		if errors.Is(err, spclient.ErrNoLyrics) {
+		switch {
+		case errors.Is(err, spclient.ErrNoLyrics):
 			reply.done(nil, ErrNotFound)
-			return
+		case errors.Is(err, spclient.ErrLyricsForbidden):
+			reply.done(nil, fmt.Errorf("%w: %v", ErrForbidden, err))
+		default:
+			reply.done(lyrics, err)
 		}
-		reply.done(lyrics, err)
 	})
 
 	return nil, errReplyDeferred

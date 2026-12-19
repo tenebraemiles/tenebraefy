@@ -1,8 +1,8 @@
 [Desktop Entry]
 Type=Application
-Name=tenebraefy
+Name=Tenebraefy
 GenericName=Music Player
-Comment=Spotify client
+Comment=Native KDE Spotify client
 Exec=tenebraefy
 Icon=tenebraefy
 Terminal=false
