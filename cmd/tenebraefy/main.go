@@ -10,9 +10,13 @@ import (
 	qt "github.com/mappu/miqt/qt6"
 
 	"github.com/tenebraemiles/tenebraefy/internal/engine"
+	"github.com/tenebraemiles/tenebraefy/internal/kf6"
 	"github.com/tenebraemiles/tenebraefy/internal/settings"
 	"github.com/tenebraemiles/tenebraefy/internal/ui"
 )
+
+// version is overridden at build time via -ldflags "-X main.version=...".
+var version = "0.1.0"
 
 func main() {
 	verbose := flag.Bool("v", false, "log debug messages")
@@ -34,26 +38,51 @@ func main() {
 		os.Exit(1)
 	}
 
+	// Initialize KDE icon theme before constructing QApplication.
+	kf6.InitTheme()
 	qt.NewQApplication(os.Args)
+	kf6.InitStyle()
+	kf6.InitApp(
+		"tenebraefy",
+		"Tenebraefy",
+		version,
+		"A native KDE Spotify client powered by go-librespot",
+		"https://github.com/tenebraemiles/tenebraefy",
+		"tenebraefy.local",
+	)
 	qt.QCoreApplication_SetApplicationName("tenebraefy")
+	qt.QGuiApplication_SetWindowIcon(ui.AppIcon())
+	// Desktop shells match windows to tenebraefy.desktop by this name, which
+	// is how the taskbar finds the icon when the entry is installed.
+	qt.QGuiApplication_SetDesktopFileName("tenebraefy")
 
 	window := ui.NewWindow(ui.Options{
 		Log:       log,
 		ConfigDir: configDir,
+		CacheDir:  cacheDir,
 		NewEngine: func() (*engine.Engine, error) {
 			prefs, err := settings.Load(configDir)
 			if err != nil {
 				log.Warn("using default settings", "error", err)
 			}
 			return engine.New(engine.Options{
-				ConfigDir:  configDir,
-				CacheDir:   cacheDir,
-				DeviceName: "tenebraefy",
-				Bitrate:    prefs.Bitrate,
-				Log:        log,
+				ConfigDir:              configDir,
+				CacheDir:               cacheDir,
+				DeviceName:             "tenebraefy",
+				Bitrate:                prefs.Bitrate,
+				NormalisationDisabled:  prefs.NormalisationDisabled,
+				NormalisationAlbumGain: prefs.NormalisationAlbumGain,
+				CrossfadeMs:            prefs.CrossfadeMs,
+				DisableAutoplay:        prefs.DisableAutoplay,
+				Log:                    log,
 			})
 		},
 	})
+
+	// Enforce a single running instance via KDE's KDBusService: launching
+	// tenebraefy again activates and raises the existing window.
+	_ = kf6.NewDBusService(window.Activate)
+
 	window.Show()
 
 	os.Exit(qt.QApplication_Exec())

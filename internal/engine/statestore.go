@@ -38,6 +38,10 @@ func (s *fileStateStore) Save(state *librespot.AppState) error {
 	state.Lock()
 	defer state.Unlock()
 
+	if err := os.MkdirAll(filepath.Dir(s.path), 0o700); err != nil {
+		return fmt.Errorf("creating state directory: %w", err)
+	}
+
 	tmp, err := os.CreateTemp(filepath.Dir(s.path), filepath.Base(s.path)+".*.tmp")
 	if err != nil {
 		return fmt.Errorf("creating state file: %w", err)

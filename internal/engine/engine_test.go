@@ -1,6 +1,8 @@
 package engine
 
 import (
+	"bytes"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"testing"
@@ -91,5 +93,41 @@ func TestSendLatestDropsOldest(t *testing.T) {
 
 	if a, b := <-ch, <-ch; a != 3 || b != 4 {
 		t.Errorf("got %d, %d; want 3, 4", a, b)
+	}
+}
+
+func TestRepeatModeOf(t *testing.T) {
+	for _, tc := range []struct {
+		track, context bool
+		want           RepeatMode
+	}{
+		{false, false, RepeatOff},
+		{true, false, RepeatTrack},
+		{false, true, RepeatContext},
+		// Spotify clients may set both; the track is what repeats.
+		{true, true, RepeatTrack},
+	} {
+		if got := RepeatModeOf(tc.track, tc.context); got != tc.want {
+			t.Errorf("RepeatModeOf(%v, %v) = %v, want %v", tc.track, tc.context, got, tc.want)
+		}
+	}
+}
+
+type panicStringer struct{}
+
+func (panicStringer) String() string { panic("formatted a disabled log level") }
+
+func TestLoggerSkipsDisabledLevels(t *testing.T) {
+	var buf bytes.Buffer
+	l := newLogger(slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelInfo})))
+
+	// Formatting panicStringer would panic if Trace/Debug did not check Enabled first.
+	l.Tracef("%s", panicStringer{})
+	l.Debugf("%s", panicStringer{})
+	l.Trace(panicStringer{})
+	l.Debug(panicStringer{})
+
+	if buf.Len() != 0 {
+		t.Errorf("unexpected output %q", buf.String())
 	}
 }

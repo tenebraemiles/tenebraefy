@@ -101,7 +101,7 @@ func New(opts *Options) (*App, error) {
 		cfg:        opts.Config,
 		stateStore: opts.StateStore,
 		logoutCh:   make(chan *AppPlayer),
-		client:     &http.Client{Timeout: 30 * time.Second},
+		client:     librespot.NewHttpClient(),
 	}
 	app.bitrate.Store(int32(app.cfg.Bitrate))
 
@@ -119,7 +119,7 @@ func New(opts *Options) (*App, error) {
 		app.state = &librespot.AppState{}
 	}
 
-	app.resolver = apresolve.NewApResolver(app.log, app.client, app.cfg.PreferFirewallFriendlyPorts)
+	app.resolver = apresolve.NewApResolver(app.log, app.client, apresolve.AccesspointPorts(app.cfg.AccesspointPorts, app.cfg.PreferFirewallFriendlyPorts))
 
 	if app.cfg.DeviceId != "" {
 		app.deviceId = app.cfg.DeviceId
@@ -714,6 +714,7 @@ func (app *App) withAppPlayer(ctx context.Context, appPlayerFunc func(context.Co
 
 	return app.zeroconf.Serve(func(req zeroconf.NewUserRequest) bool {
 		setSession(nil)
+		app.zeroconf.SetCurrentUser("")
 
 		newAppPlayer, err := app.newAppPlayer(ctx, session.BlobCredentials{
 			Username: req.Username,

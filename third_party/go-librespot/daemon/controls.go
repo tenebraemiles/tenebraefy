@@ -131,6 +131,7 @@ func (p *AppPlayer) commitPrefetch(stream *player.Stream, source librespot.Audio
 	p.secondarySource = source
 	p.player.SetSecondaryStream(source)
 	p.app.metaCache.putStream(stream.RequestedId.Uri(), stream.Media)
+	p.emitQueue()
 
 	p.app.log.WithField("uri", stream.RequestedId.Uri()).
 		Infof("prefetched %s %s (duration: %dms)", stream.RequestedId.Type(),
@@ -206,6 +207,7 @@ func (p *AppPlayer) handlePlayerEvent(ev *player.Event) {
 				Uri:        p.state.player.Track.GetUri(),
 				Resume:     false,
 				PlayOrigin: p.state.playOrigin(),
+				Position:   p.state.trackPosition(),
 			},
 		})
 	case player.EventTypeResume:
@@ -225,6 +227,7 @@ func (p *AppPlayer) handlePlayerEvent(ev *player.Event) {
 				Uri:        p.state.player.Track.GetUri(),
 				Resume:     true,
 				PlayOrigin: p.state.playOrigin(),
+				Position:   p.state.trackPosition(),
 			},
 		})
 	case player.EventTypePause:
@@ -325,6 +328,10 @@ type skipToFunc func(*connectpb.ContextTrack) bool
 // and walking it to the starting track runs on the loader lane, and the track
 // it lands on is loaded once it has.
 func (p *AppPlayer) loadContext(spotCtx *connectpb.Context, skipTo skipToFunc, paused, drop bool, then func(error)) {
+	p.loadContextWithQueue(spotCtx, skipTo, nil, paused, drop, then)
+}
+
+func (p *AppPlayer) loadContextWithQueue(spotCtx *connectpb.Context, skipTo skipToFunc, extraQueued []*connectpb.ContextTrack, paused, drop bool, then func(error)) {
 	p.state.setPaused(paused)
 
 	sessionId := make([]byte, 16)
@@ -352,7 +359,7 @@ func (p *AppPlayer) loadContext(spotCtx *connectpb.Context, skipTo skipToFunc, p
 	// track is not known until the context resolves. The stream that was
 	// playing carries on until then and may still raise events, so nothing on
 	// the loop may assume Track is set.
-	p.state.player.Track = nil
+	p.state.clearTrack()
 	p.state.player.PrevTracks = nil
 	p.state.player.NextTracks = nil
 	p.state.player.Index = nil
@@ -364,6 +371,7 @@ func (p *AppPlayer) loadContext(spotCtx *connectpb.Context, skipTo skipToFunc, p
 	p.state.player.IsBuffering = true
 	p.state.player.PlaybackSpeed = 0
 	p.updateState()
+	p.emitQueue()
 
 	shuffle := p.state.player.Options.ShufflingContext
 	p.loadGen++
@@ -375,6 +383,9 @@ func (p *AppPlayer) loadContext(spotCtx *connectpb.Context, skipTo skipToFunc, p
 	var queued []*connectpb.ContextTrack
 	if p.state.tracks != nil {
 		queued = p.state.tracks.UpcomingQueue()
+	}
+	if len(extraQueued) > 0 {
+		queued = append(queued, extraQueued...)
 	}
 
 	p.loader.submit(loaderJob{
@@ -654,7 +665,7 @@ func (p *AppPlayer) abandonTransfer() {
 	p.state.player.ContextUrl = ""
 	p.state.player.ContextMetadata = nil
 	p.state.player.ContextRestrictions = nil
-	p.state.player.Track = nil
+	p.state.clearTrack()
 	p.state.player.PrevTracks = nil
 	p.state.player.NextTracks = nil
 	p.state.player.Index = nil
@@ -666,6 +677,7 @@ func (p *AppPlayer) abandonTransfer() {
 	p.state.player.PositionAsOfTimestamp = 0
 
 	p.flushState()
+	p.emitQueue()
 }
 
 // playingQueuedTrack reports whether a transfer hands over a queued track as
@@ -862,7 +874,7 @@ func (p *AppPlayer) loadCurrentTrack(paused, drop, resume bool, delay time.Durat
 	var notBefore time.Time
 	if delay > 0 {
 		notBefore = time.Now().Add(delay)
-		p.app.log.WithField("uri", spotId.Uri()).Debugf("holding load for %s in case another skip follows", delay)
+		p.app.log.WithField("uri", spotId.Uri()).Debugf("holding load for %s", delay)
 	}
 
 	p.loader.submit(loaderJob{
@@ -1027,6 +1039,7 @@ func (p *AppPlayer) commitLoad(stream *player.Stream, uri string, paused bool, t
 	// Track wholesale with a fresh ProvidedTrack from the track list.
 	enrichTrackMetadata(p.state.player.Track, stream.Media)
 	p.app.metaCache.putStream(uri, stream.Media)
+	p.emitQueue()
 
 	p.state.player.Timestamp = time.Now().UnixMilli()
 	p.state.player.PositionAsOfTimestamp = trackPosition
@@ -1102,7 +1115,18 @@ func (p *AppPlayer) setOptions(repeatingContext *bool, repeatingTrack *bool, shu
 		requiresUpdate = true
 	}
 
-	if p.state.tracks != nil && shufflingContext != nil && *shufflingContext != p.state.player.Options.ShufflingContext {
+	if p.state.tracks == nil && shufflingContext != nil && *shufflingContext != p.state.player.Options.ShufflingContext {
+		// Nothing is loaded to reorder. Keep the choice: loadContext reads it,
+		// so the next context to play starts shuffled. There is no player
+		// state to publish until then.
+		p.state.player.Options.ShufflingContext = *shufflingContext
+		p.app.server.Emit(&ApiEvent{
+			Type: ApiEventTypeShuffleContext,
+			Data: ApiEventDataShuffleContext{
+				Value: *shufflingContext,
+			},
+		})
+	} else if p.state.tracks != nil && shufflingContext != nil && *shufflingContext != p.state.player.Options.ShufflingContext {
 		shuffle := *shufflingContext
 
 		// Reported straight away: this is what the shuffle button binds to, and
@@ -1224,11 +1248,17 @@ func (p *AppPlayer) play() error {
 	seekPos := p.state.trackPosition()
 	seekPos = max(0, min(seekPos, int64(p.primaryStream.Media.Duration())))
 	if err := p.player.SeekMs(seekPos); err != nil {
-		return fmt.Errorf("failed seeking before play: %w", err)
+		err = fmt.Errorf("failed seeking before play: %w", err)
+		p.emitPlaybackError(playbackErrorStageResume, p.state.player.Track.GetUri(), err)
+		return err
 	}
 
+	// Resuming opens the output again, which fails when another program holds
+	// the device. Nothing else tells API clients that the resume didn't happen.
 	if err := p.player.Play(); err != nil {
-		return fmt.Errorf("failed starting playback: %w", err)
+		err = fmt.Errorf("failed starting playback: %w", err)
+		p.emitPlaybackError(playbackErrorStageResume, p.state.player.Track.GetUri(), err)
+		return err
 	}
 
 	streamPos := p.player.PositionMs()
@@ -1527,20 +1557,29 @@ func (p *AppPlayer) advanceTo(hasNextTrack bool, seed []string, drop bool, delay
 	p.loadCurrentTrack(!hasNextTrack, drop, true, delay, func(err error) {
 		if err == nil {
 			p.consecutiveUnplayableSkips = 0
+			p.consecutiveKeyRefusals = 0
 			then(hasNextTrack, nil)
 			return
 		}
 
 		if !isUnplayableMedia(err) {
 			p.consecutiveUnplayableSkips = 0
+			p.consecutiveKeyRefusals = 0
 			then(false, fmt.Errorf("failed loading current track (advance to %s): %w", uri, err))
 			return
 		}
 
+		var backoff time.Duration
 		var keyErr *audio.KeyProviderError
 		if errors.As(err, &keyErr) {
+			p.consecutiveKeyRefusals++
+			backoff = keyRefusalBackoff(p.consecutiveKeyRefusals)
 			p.app.log.WithError(err).Warnf("skipping track: Spotify refused the audio key (code %d) for this playback context: %s", keyErr.Code, uri)
+			if backoff > 0 {
+				p.app.log.Infof("%d audio keys refused in a row, waiting %s before the next track", p.consecutiveKeyRefusals, backoff)
+			}
 		} else {
+			p.consecutiveKeyRefusals = 0
 			p.app.log.WithError(err).Infof("skipping unplayable media: %s", uri)
 		}
 
@@ -1555,8 +1594,33 @@ func (p *AppPlayer) advanceTo(hasNextTrack bool, seed []string, drop bool, delay
 			return
 		}
 
-		p.advanceNext(true, drop, 0, then)
+		p.advanceNext(true, drop, backoff, then)
 	})
+}
+
+// A track or two whose key is refused is ordinary: Spotify gates some tracks
+// per context. A long run of refusals is Spotify throttling the account, and
+// asking for the next key at once only keeps it throttled. So past
+// keyRefusalsBeforeBackoff refusals in a row, the next load waits, starting at
+// keyRefusalBackoffBase and doubling up to keyRefusalBackoffMax. A skip made
+// meanwhile still replaces the waiting load at once.
+const (
+	keyRefusalsBeforeBackoff = 2
+	keyRefusalBackoffBase    = time.Second
+	keyRefusalBackoffMax     = 16 * time.Second
+)
+
+// keyRefusalBackoff reports how long to wait before loading the next track
+// after refused audio keys in a row.
+func keyRefusalBackoff(refusals int) time.Duration {
+	n := refusals - keyRefusalsBeforeBackoff
+	if n <= 0 {
+		return 0
+	}
+	if n > 5 {
+		return keyRefusalBackoffMax
+	}
+	return min(keyRefusalBackoffBase<<(n-1), keyRefusalBackoffMax)
 }
 
 // startAutoplay resolves a station to carry on with once the context has run
@@ -1734,6 +1798,7 @@ func (p *AppPlayer) stopPlayback() {
 
 	p.state.reset()
 	p.pushState(connectpb.PutStateReason_BECAME_INACTIVE)
+	p.emitQueue()
 
 	p.schedulePrefetchNext()
 

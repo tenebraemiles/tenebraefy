@@ -1,0 +1,116 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <defs>
+    <!-- Deep obsidian umbral disc -->
+    <radialGradient id="void" cx="34%" cy="28%" r="76%">
+      <stop offset="0%" stop-color="#14231c"/>
+      <stop offset="40%" stop-color="#090d12"/>
+      <stop offset="80%" stop-color="#05060a"/>
+      <stop offset="100%" stop-color="#0c0817"/>
+    </radialGradient>
+
+    <!-- Soft emerald eclipse light spilling into the darkness -->
+    <radialGradient id="eclipseLeak" cx="24%" cy="22%" r="60%">
+      <stop offset="0%" stop-color="#1ed760" stop-opacity="0.34"/>
+      <stop offset="45%" stop-color="#11823e" stop-opacity="0.10"/>
+      <stop offset="100%" stop-color="#000000" stop-opacity="0"/>
+    </radialGradient>
+
+    <!-- Subtle nocturnal violet-shadow sheen on the dark umbra -->
+    <radialGradient id="umbraViolet" cx="84%" cy="84%" r="56%">
+      <stop offset="0%" stop-color="#6040b0" stop-opacity="0.24"/>
+      <stop offset="60%" stop-color="#1a1133" stop-opacity="0.06"/>
+      <stop offset="100%" stop-color="#000000" stop-opacity="0"/>
+    </radialGradient>
+
+    <!-- Luminous Spotify-emerald eclipse crescent gradient -->
+    <linearGradient id="corona" x1="12%" y1="10%" x2="86%" y2="86%">
+      <stop offset="0%" stop-color="#88ffbb"/>
+      <stop offset="30%" stop-color="#1ed760"/>
+      <stop offset="72%" stop-color="#138c42"/>
+      <stop offset="100%" stop-color="#072e1b"/>
+    </linearGradient>
+
+    <!-- Bioluminescent emerald waves emerging from light into shadow -->
+    <linearGradient id="waveGrad" gradientUnits="userSpaceOnUse" x1="72" y1="92" x2="202" y2="184">
+      <stop offset="0%" stop-color="#86ffba"/>
+      <stop offset="42%" stop-color="#1ed760"/>
+      <stop offset="80%" stop-color="#149646"/>
+      <stop offset="100%" stop-color="#0d6630"/>
+    </linearGradient>
+
+    <!-- Subtle metallic obsidian rim -->
+    <linearGradient id="rim" x1="14%" y1="12%" x2="86%" y2="88%">
+      <stop offset="0%" stop-color="#80ffb6" stop-opacity="0.6"/>
+      <stop offset="48%" stop-color="#1ed760" stop-opacity="0.14"/>
+      <stop offset="100%" stop-color="#7658c7" stop-opacity="0.30"/>
+    </linearGradient>
+
+    <!-- Diamond-ring solar eclipse glint -->
+    <radialGradient id="glint" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#e8fff1" stop-opacity="0.95"/>
+      <stop offset="35%" stop-color="#66ffaa" stop-opacity="0.55"/>
+      <stop offset="100%" stop-color="#1ed760" stop-opacity="0"/>
+    </radialGradient>
+
+    <!-- Refined eclipse crescent mask -->
+    <mask id="eclipseMask">
+      <rect width="256" height="256" fill="#000"/>
+      <circle cx="128" cy="128" r="118" fill="#fff"/>
+      <circle cx="137" cy="136" r="113" fill="#000"/>
+    </mask>
+
+    <!-- Clip inside main disc -->
+    <clipPath id="discClip">
+      <circle cx="128" cy="128" r="117"/>
+    </clipPath>
+
+    <!-- Soft neon glow for the sound waves -->
+    <filter id="waveGlow" x="-25%" y="-25%" width="150%" height="150%">
+      <feGaussianBlur stdDeviation="5.5" result="blur"/>
+      <feMerge>
+        <feMergeNode in="blur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+  </defs>
+
+  <!-- Main obsidian disc -->
+  <circle cx="128" cy="128" r="118" fill="url(#void)"/>
+
+  <!-- Atmospheric lighting & subtle vinyl grooves inside the disc -->
+  <g clip-path="url(#discClip)">
+    <circle cx="128" cy="128" r="118" fill="url(#eclipseLeak)"/>
+    <circle cx="128" cy="128" r="118" fill="url(#umbraViolet)"/>
+
+    <!-- Subtle obsidian vinyl grooves -->
+    <g fill="none" stroke="#ffffff" stroke-opacity="0.045" stroke-width="1.25">
+      <circle cx="134" cy="134" r="96"/>
+      <circle cx="134" cy="134" r="82"/>
+      <circle cx="134" cy="134" r="68"/>
+      <circle cx="134" cy="134" r="54"/>
+    </g>
+  </g>
+
+  <!-- Eclipse corona crescent hugging the upper-left rim -->
+  <circle cx="128" cy="128" r="118" fill="url(#corona)" mask="url(#eclipseMask)"/>
+
+  <!-- Subtle outer rim definition -->
+  <circle cx="128" cy="128" r="117" fill="none" stroke="url(#rim)" stroke-width="2"/>
+
+  <!-- Subtle diamond-ring eclipse glint on the crescent peak -->
+  <circle cx="51" cy="52" r="24" fill="url(#glint)" clip-path="url(#discClip)"/>
+
+  <!-- Soft halo behind the sound waves -->
+  <g fill="none" stroke="#1ed760" stroke-linecap="round" opacity="0.28" filter="url(#waveGlow)">
+    <path d="M 73 109 Q 136 85 199 117" stroke-width="20"/>
+    <path d="M 85 144 Q 137 124 188 150" stroke-width="17"/>
+    <path d="M 98 176 Q 138 161 177 181" stroke-width="14"/>
+  </g>
+
+  <!-- Crisp Spotify-inspired acoustic waves emerging from the darkness -->
+  <g fill="none" stroke="url(#waveGrad)" stroke-linecap="round">
+    <path d="M 73 109 Q 136 85 199 117" stroke-width="18.5"/>
+    <path d="M 85 144 Q 137 124 188 150" stroke-width="15.5"/>
+    <path d="M 98 176 Q 138 161 177 181" stroke-width="12.8"/>
+  </g>
+</svg>
