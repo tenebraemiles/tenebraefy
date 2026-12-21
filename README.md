@@ -8,6 +8,9 @@
   A native KDE Frameworks 6 / Qt 6 Spotify client written in Go.
 </p>
 
+> [!NOTE]
+> This project is **vibe coded** and created for study and experimentation — it is not intended for daily usage.
+
 Playback runs in-process through [go-librespot](https://github.com/devgianlu/go-librespot)
 (patched under `third_party/`, see [third_party/README.md](third_party/README.md)),
 and the interface uses [MIQT](https://github.com/mappu/miqt) with native
