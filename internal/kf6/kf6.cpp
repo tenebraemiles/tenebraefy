@@ -39,10 +39,45 @@ void kf6_init_about(const char *component, const char *display_name,
         QString::fromUtf8(display_name),
         QString::fromUtf8(version),
         QString::fromUtf8(summary),
-        KAboutLicense::MIT,
+        KAboutLicense::GPL_V3,
         QStringLiteral("© Tenebraefy Contributors"),
         QString(),
         QString::fromUtf8(homepage)
+    );
+    about.addComponent(
+        QStringLiteral("go-librespot"),
+        QStringLiteral("In-process Spotify Connect playback engine and audio streaming"),
+        QStringLiteral("0.10.8 (patched)"),
+        QStringLiteral("https://github.com/devgianlu/go-librespot"),
+        KAboutLicense::GPL_V3
+    );
+    about.addComponent(
+        QStringLiteral("MIQT"),
+        QStringLiteral("Go bindings for Qt 6 Widgets"),
+        QStringLiteral("0.15.0"),
+        QStringLiteral("https://github.com/mappu/miqt"),
+        KAboutLicense::MIT
+    );
+    about.addComponent(
+        QStringLiteral("hashicorp/golang-lru"),
+        QStringLiteral("Bounded thread-safe LRU caches"),
+        QStringLiteral("v2"),
+        QStringLiteral("https://github.com/hashicorp/golang-lru"),
+        KAboutLicense::MPL_V2
+    );
+    about.addComponent(
+        QStringLiteral("golang.org/x/sync"),
+        QStringLiteral("Singleflight request deduplication"),
+        QString(),
+        QStringLiteral("https://pkg.go.dev/golang.org/x/sync"),
+        KAboutLicense::BSD_3_Clause
+    );
+    about.addComponent(
+        QStringLiteral("LRCLIB"),
+        QStringLiteral("Open synced and plain lyrics fallback service"),
+        QString(),
+        QStringLiteral("https://lrclib.net"),
+        KAboutLicense::MIT
     );
     about.setOrganizationDomain(QByteArray(org_domain));
     about.setDesktopFileName(QString::fromUtf8(component));

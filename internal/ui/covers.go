@@ -1,35 +1,55 @@
 package ui
 
 import (
+	"bytes"
+	"container/list"
 	"context"
 	"fmt"
 	"io"
 	"net/http"
+	"sync"
 	"time"
 
-	lru "github.com/hashicorp/golang-lru/v2"
 	"golang.org/x/sync/singleflight"
 )
 
 const (
-	// maxCoverBytes bounds a downloaded cover image.
+	// maxCoverBytes bounds a single downloaded cover image.
 	maxCoverBytes = 4 << 20
-	// coverCacheSize bounds how many downloaded images stay in memory.
-	coverCacheSize = 64
+	// coverCacheMaxEntries bounds how many downloaded images stay in memory.
+	coverCacheMaxEntries = 64
+	// coverCacheMaxBytes caps total in-memory cover art bytes (16 MiB).
+	coverCacheMaxBytes = 16 << 20
 	// coverFetchTimeout bounds a single image download.
 	coverFetchTimeout = 20 * time.Second
 )
 
-// coverCache downloads cover art and keeps recently used images in a bounded
-// in-memory LRU cache, deduplicating concurrent requests for the same URL.
+type coverEntry struct {
+	url  string
+	data []byte
+}
+
+// coverCache downloads cover art and keeps recently used images in a
+// byte-budgeted in-memory LRU cache, deduplicating concurrent requests for the
+// same URL.
 type coverCache struct {
-	http   *http.Client
-	images *lru.Cache[string, []byte]
-	group  singleflight.Group
+	http *http.Client
+
+	mu         sync.Mutex
+	maxEntries int
+	maxBytes   int
+	usedBytes  int
+	byURL      map[string]*list.Element
+	order      *list.List
+
+	group singleflight.Group
 }
 
 func newCoverCache() *coverCache {
-	cache, _ := lru.New[string, []byte](coverCacheSize)
+	return newCoverCacheWithLimits(coverCacheMaxEntries, coverCacheMaxBytes)
+}
+
+func newCoverCacheWithLimits(maxEntries, maxBytes int) *coverCache {
 	return &coverCache{
 		http: &http.Client{
 			Timeout: 15 * time.Second,
@@ -39,17 +59,75 @@ func newCoverCache() *coverCache {
 				IdleConnTimeout:     30 * time.Second,
 			},
 		},
-		images: cache,
+		maxEntries: maxEntries,
+		maxBytes:   maxBytes,
+		byURL:      make(map[string]*list.Element, maxEntries),
+		order:      list.New(),
 	}
 }
 
+func (c *coverCache) lookup(url string) ([]byte, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	if elem, ok := c.byURL[url]; ok {
+		c.order.MoveToFront(elem)
+		return elem.Value.(*coverEntry).data, true
+	}
+	return nil, false
+}
+
+func (c *coverCache) put(url string, data []byte) {
+	if len(data) > c.maxBytes {
+		return
+	}
+
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	if elem, ok := c.byURL[url]; ok {
+		entry := elem.Value.(*coverEntry)
+		c.usedBytes -= len(entry.data)
+		entry.data = data
+		c.usedBytes += len(data)
+		c.order.MoveToFront(elem)
+	} else {
+		elem := c.order.PushFront(&coverEntry{url: url, data: data})
+		c.byURL[url] = elem
+		c.usedBytes += len(data)
+	}
+
+	for c.order.Len() > c.maxEntries || c.usedBytes > c.maxBytes {
+		oldest := c.order.Back()
+		if oldest == nil {
+			break
+		}
+		entry := oldest.Value.(*coverEntry)
+		c.order.Remove(oldest)
+		delete(c.byURL, entry.url)
+		c.usedBytes -= len(entry.data)
+	}
+}
+
+func (c *coverCache) len() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.order.Len()
+}
+
+func (c *coverCache) bytesUsed() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.usedBytes
+}
+
 func (c *coverCache) get(ctx context.Context, url string) ([]byte, error) {
-	if data, ok := c.images.Get(url); ok {
+	if data, ok := c.lookup(url); ok {
 		return data, nil
 	}
 
 	ch := c.group.DoChan(url, func() (any, error) {
-		if data, ok := c.images.Get(url); ok {
+		if data, ok := c.lookup(url); ok {
 			return data, nil
 		}
 		fetchCtx, cancel := context.WithTimeout(context.Background(), coverFetchTimeout)
@@ -71,15 +149,25 @@ func (c *coverCache) get(ctx context.Context, url string) ([]byte, error) {
 		if resp.StatusCode != http.StatusOK {
 			return nil, fmt.Errorf("fetching cover: %s", resp.Status)
 		}
-		data, err := io.ReadAll(io.LimitReader(resp.Body, maxCoverBytes+1))
-		if err != nil {
-			return nil, err
-		}
-		if len(data) > maxCoverBytes {
+		if resp.ContentLength > maxCoverBytes {
 			return nil, fmt.Errorf("cover image exceeds %d bytes", maxCoverBytes)
 		}
 
-		c.images.Add(url, data)
+		// Pre-size buffer from ContentLength when known to avoid repeated slice
+		// reallocations during download.
+		var buf bytes.Buffer
+		if resp.ContentLength > 0 {
+			buf.Grow(int(resp.ContentLength))
+		}
+		if _, err := io.Copy(&buf, io.LimitReader(resp.Body, maxCoverBytes+1)); err != nil {
+			return nil, err
+		}
+		if buf.Len() > maxCoverBytes {
+			return nil, fmt.Errorf("cover image exceeds %d bytes", maxCoverBytes)
+		}
+
+		data := buf.Bytes()
+		c.put(url, data)
 		return data, nil
 	})
 

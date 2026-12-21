@@ -76,8 +76,32 @@ func TestCoverCacheRejectsOversizedImage(t *testing.T) {
 	if _, err := cache.get(context.Background(), srv.URL+"/huge.jpg"); err == nil {
 		t.Fatal("expected error for oversized cover image")
 	}
-	if cache.images.Len() != 0 {
+	if cache.len() != 0 {
 		t.Errorf("oversized image was cached")
+	}
+}
+
+func TestCoverCacheEvictsByByteBudget(t *testing.T) {
+	cache := newCoverCacheWithLimits(64, 100)
+	cache.put("a", make([]byte, 40))
+	cache.put("b", make([]byte, 40))
+	// Access "a" so "b" becomes least recently used.
+	if _, ok := cache.lookup("a"); !ok {
+		t.Fatal("expected a in cache")
+	}
+	cache.put("c", make([]byte, 40))
+
+	if cache.bytesUsed() > 100 {
+		t.Fatalf("bytesUsed = %d, exceeds 100", cache.bytesUsed())
+	}
+	if _, ok := cache.lookup("b"); ok {
+		t.Error("expected oldest entry b to be evicted")
+	}
+	if _, ok := cache.lookup("a"); !ok {
+		t.Error("expected recently used entry a to remain")
+	}
+	if _, ok := cache.lookup("c"); !ok {
+		t.Error("expected new entry c to remain")
 	}
 }
 

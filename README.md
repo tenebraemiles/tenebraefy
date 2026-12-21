@@ -110,3 +110,37 @@ On first run, your browser opens a Spotify pairing page and the app shows the sa
 | `assets` | Application SVG/PNG icons, embedded in the binary |
 | `packaging` | Desktop entry and distro packaging definitions (Arch, RPM, DEB, AppImage) |
 | `third_party/go-librespot` | Patched go-librespot v0.10.8 |
+
+## Credits & Third-Party Libraries
+
+Tenebraefy is built on top of several excellent open-source projects, libraries, and services:
+
+### Core Go Modules
+| Project | Purpose | License |
+| --- | --- | --- |
+| [go-librespot](https://github.com/devgianlu/go-librespot) (`v0.10.8`, patched in `third_party/`) | In-process Spotify Connect engine, audio streaming, MPRIS2, and internal Spotify protocols | GPL-3.0 |
+| [MIQT](https://github.com/mappu/miqt) | Go bindings for Qt 6 Widgets | MIT |
+| [hashicorp/golang-lru](https://github.com/hashicorp/golang-lru) (`v2`) | Thread-safe bounded LRU caches for covers, lyrics, and metadata | MPL-2.0 |
+| [golang.org/x/sync](https://pkg.go.dev/golang.org/x/sync) | `singleflight` request deduplication | BSD-3-Clause |
+
+Notable transitive Go libraries used via `go-librespot` include [godbus/dbus](https://github.com/godbus/dbus) (BSD-2-Clause), [jfreymuth/pulse](https://github.com/jfreymuth/pulse) (MIT), [xlab/vorbis-go](https://github.com/xlab/vorbis-go) (MIT), [coder/websocket](https://github.com/coder/websocket) (ISC), [grandcat/zeroconf](https://github.com/grandcat/zeroconf) (MIT), [google.golang.org/protobuf](https://protobuf.dev/) (BSD-3-Clause), [devgianlu/shannon](https://github.com/devgianlu/shannon) (Apache-2.0), [cenkalti/backoff](https://github.com/cenkalti/backoff) (MIT), [rs/cors](https://github.com/rs/cors) (MIT), and [sirupsen/logrus](https://github.com/sirupsen/logrus) (MIT).
+
+### Native Libraries, Services & Packaging Tools
+| Project | Purpose | License |
+| --- | --- | --- |
+| [Qt 6](https://www.qt.io/) | Cross-platform GUI toolkit (`Qt6Core`, `Qt6Gui`, `Qt6Widgets`) | LGPL-3.0 / GPL-3.0 |
+| [KDE Frameworks 6 (KF6)](https://api.kde.org/frameworks/) | Native Plasma integration (`KCoreAddons`, `KIconThemes`, `KColorScheme`, `KConfig`, `KConfigWidgets`, `KNotifications`, `KStatusNotifierItem`, `KWidgetsAddons`, `KXmlGui`, `KDBusAddons`, `KCrash`) | LGPL-2.1+ / LGPL-3.0 |
+| [ALSA (`alsa-lib`)](https://www.alsa-project.org/) | Linux audio driver support | LGPL-2.1+ |
+| [FLAC (`libFLAC`)](https://xiph.org/flac/) | FLAC audio decoding | BSD-3-Clause |
+| [libogg & libvorbis](https://xiph.org/vorbis/) | Ogg Vorbis audio decoding | BSD-3-Clause |
+| [mpg123 (`libmpg123`)](https://www.mpg123.de/) | MP3 audio decoding | LGPL-2.1 |
+| [LRCLIB](https://lrclib.net/) | Open synced and plain lyrics fallback API | MIT |
+| [linuxdeploy](https://github.com/linuxdeploy/linuxdeploy) & [linuxdeploy-plugin-qt](https://github.com/linuxdeploy/linuxdeploy-plugin-qt) | AppImage bundling and packaging | MIT |
+
+## License
+
+Tenebraefy is licensed under the **GNU General Public License v3.0 or later (`GPL-3.0-or-later`)** — see [LICENSE](LICENSE) for the full text.
+
+`GPL-3.0-or-later` is required for compatibility with [go-librespot](https://github.com/devgianlu/go-librespot) (GPL-3.0), which is compiled and linked in-process, and is compatible with all other dependencies (Qt 6, KDE Frameworks 6, MPL-2.0, MIT, BSD, ISC, and Apache-2.0).
+
+*Spotify is a registered trademark of Spotify AB. Tenebraefy is an independent project and is not affiliated with or endorsed by Spotify.*
