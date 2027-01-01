@@ -144,9 +144,56 @@ jobs:
           name: appimage
           path: dist/Tenebraefy-*.AppImage
 
+  windows:
+    name: Windows 11 (.zip)
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            mingw-w64-ucrt-x86_64-toolchain
+            mingw-w64-ucrt-x86_64-pkgconf
+            mingw-w64-ucrt-x86_64-qt6-base
+            mingw-w64-ucrt-x86_64-libogg
+            mingw-w64-ucrt-x86_64-libvorbis
+            mingw-w64-ucrt-x86_64-flac
+            mingw-w64-ucrt-x86_64-mpg123
+      - name: Resolve version
+        id: ver
+        shell: pwsh
+        run: |
+          $tag = "${{ github.event.inputs.tag || github.ref_name }}"
+          echo "version=$($tag -replace '^v','')" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+      - name: Ensure Inno Setup is installed
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "C:\Program Files (x86)\Inno Setup 6\ISCC.exe") -and -not (Get-Command iscc -ErrorAction SilentlyContinue)) {
+            choco install innosetup -y --no-progress
+          }
+      - name: Build Windows 11 portable ZIP and installer
+        run: |
+          export VERSION="${{ steps.ver.outputs.version }}"
+          export PKG_CONFIG_PATH="$(cygpath -w /ucrt64/lib/pkgconfig)"
+          pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/package-windows.ps1 -Version "$VERSION"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-packages
+          path: |
+            dist/Tenebraefy-*-windows-x86_64-portable.zip
+            dist/Tenebraefy-*-windows-x86_64-setup.exe
+
   release:
     name: Publish GitHub Release
-    needs: [arch, fedora, debian, appimage]
+    needs: [arch, fedora, debian, appimage, windows]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4

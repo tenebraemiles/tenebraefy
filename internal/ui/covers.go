@@ -4,9 +4,12 @@ import (
 	"bytes"
 	"container/list"
 	"context"
+	"crypto/tls"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"sync"
 	"time"
 
@@ -53,10 +56,20 @@ func newCoverCacheWithLimits(maxEntries, maxBytes int) *coverCache {
 	return &coverCache{
 		http: &http.Client{
 			Timeout: 15 * time.Second,
+			CheckRedirect: func(req *http.Request, via []*http.Request) error {
+				if len(via) >= 5 {
+					return errors.New("stopped after 5 redirects")
+				}
+				if req.URL.Scheme != "https" && req.URL.Scheme != "http" {
+					return fmt.Errorf("disallowed redirect scheme %q", req.URL.Scheme)
+				}
+				return nil
+			},
 			Transport: &http.Transport{
 				MaxIdleConns:        8,
 				MaxIdleConnsPerHost: 4,
 				IdleConnTimeout:     30 * time.Second,
+				TLSClientConfig:     &tls.Config{MinVersion: tls.VersionTLS12},
 			},
 		},
 		maxEntries: maxEntries,
@@ -121,19 +134,23 @@ func (c *coverCache) bytesUsed() int {
 	return c.usedBytes
 }
 
-func (c *coverCache) get(ctx context.Context, url string) ([]byte, error) {
-	if data, ok := c.lookup(url); ok {
+func (c *coverCache) get(ctx context.Context, rawURL string) ([]byte, error) {
+	parsed, err := url.Parse(rawURL)
+	if err != nil || (parsed.Scheme != "https" && parsed.Scheme != "http") || parsed.Host == "" {
+		return nil, fmt.Errorf("invalid cover url %q", rawURL)
+	}
+	if data, ok := c.lookup(rawURL); ok {
 		return data, nil
 	}
 
-	ch := c.group.DoChan(url, func() (any, error) {
-		if data, ok := c.lookup(url); ok {
+	ch := c.group.DoChan(rawURL, func() (any, error) {
+		if data, ok := c.lookup(rawURL); ok {
 			return data, nil
 		}
 		fetchCtx, cancel := context.WithTimeout(context.Background(), coverFetchTimeout)
 		defer cancel()
 
-		req, err := http.NewRequestWithContext(fetchCtx, http.MethodGet, url, nil)
+		req, err := http.NewRequestWithContext(fetchCtx, http.MethodGet, rawURL, nil)
 		if err != nil {
 			return nil, err
 		}
@@ -166,8 +183,13 @@ func (c *coverCache) get(ctx context.Context, url string) ([]byte, error) {
 			return nil, fmt.Errorf("cover image exceeds %d bytes", maxCoverBytes)
 		}
 
+		// Trim oversized backing capacity so unknown-ContentLength downloads
+		// don't pin up to 2x unused memory inside the LRU cache.
 		data := buf.Bytes()
-		c.put(url, data)
+		if cap(data) > len(data)+4096 {
+			data = bytes.Clone(data)
+		}
+		c.put(rawURL, data)
 		return data, nil
 	})
 

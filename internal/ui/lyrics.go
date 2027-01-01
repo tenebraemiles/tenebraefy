@@ -1,13 +1,13 @@
 package ui
 
 import (
+	"container/list"
 	"context"
 	"errors"
 	"fmt"
 	"sort"
 
 	"github.com/devgianlu/go-librespot/daemon"
-	lru "github.com/hashicorp/golang-lru/v2"
 	qt "github.com/mappu/miqt/qt6"
 	"github.com/mappu/miqt/qt6/mainthread"
 
@@ -58,7 +58,8 @@ type lyricsView struct {
 	// fontSpec is the serialized custom QFont string (empty = default font).
 	fontSpec string
 	// cache holds fetched lyrics by track URI; nil marks a track without.
-	cache *lru.Cache[string, *model.Lyrics]
+	// Accessed exclusively on the Qt main thread.
+	cache *lyricsCache
 	// spotifyForbidden skips Spotify's color-lyrics endpoint once it has
 	// refused the session with 403, avoiding futile requests on every track.
 	spotifyForbidden bool
@@ -67,13 +68,58 @@ type lyricsView struct {
 	dim, bright             *qt.QBrush
 }
 
+type lyricsCacheEntry struct {
+	uri    string
+	lyrics *model.Lyrics
+}
+
+type lyricsCache struct {
+	max   int
+	byURI map[string]*list.Element
+	order *list.List
+}
+
+func newLyricsCache(maxEntries int) *lyricsCache {
+	return &lyricsCache{
+		max:   maxEntries,
+		byURI: make(map[string]*list.Element, maxEntries),
+		order: list.New(),
+	}
+}
+
+func (c *lyricsCache) Get(uri string) (*model.Lyrics, bool) {
+	if elem, ok := c.byURI[uri]; ok {
+		c.order.MoveToFront(elem)
+		return elem.Value.(*lyricsCacheEntry).lyrics, true
+	}
+	return nil, false
+}
+
+func (c *lyricsCache) Add(uri string, ly *model.Lyrics) {
+	if elem, ok := c.byURI[uri]; ok {
+		elem.Value.(*lyricsCacheEntry).lyrics = ly
+		c.order.MoveToFront(elem)
+		return
+	}
+	elem := c.order.PushFront(&lyricsCacheEntry{uri: uri, lyrics: ly})
+	c.byURI[uri] = elem
+	for c.order.Len() > c.max {
+		oldest := c.order.Back()
+		if oldest == nil {
+			break
+		}
+		entry := oldest.Value.(*lyricsCacheEntry)
+		c.order.Remove(oldest)
+		delete(c.byURI, entry.uri)
+	}
+}
+
 func newLyricsView(w *Window) *lyricsView {
-	cache, _ := lru.New[string, *model.Lyrics](lyricsCacheSize)
 	l := &lyricsView{
 		w:       w,
 		lrclib:  lyrics.New(),
 		current: -1,
-		cache:   cache,
+		cache:   newLyricsCache(lyricsCacheSize),
 	}
 
 	l.title = qt.NewQLabel2()

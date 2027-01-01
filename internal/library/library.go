@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/tenebraemiles/tenebraefy/internal/fsutil"
 	"github.com/tenebraemiles/tenebraefy/internal/model"
 )
 
@@ -62,9 +63,28 @@ type playbackFile struct {
 const maxRecentTracks = 50
 
 // userDir is the cache of one account. Usernames are plain identifiers, but
-// one from a corrupted file must not escape the store.
+// one from a corrupted file must not escape the store or use invalid Windows
+// path characters / reserved device names.
 func (s *Store) userDir(user string) (string, error) {
-	if user == "" || strings.ContainsAny(user, `/\`) || user == "." || user == ".." {
+	if user == "" || user == "." || user == ".." ||
+		strings.Contains(user, "..") ||
+		strings.ContainsAny(user, `/\:*?"<>|`) ||
+		strings.HasSuffix(user, ".") || strings.HasSuffix(user, " ") {
+		return "", fmt.Errorf("invalid username %q", user)
+	}
+	for _, r := range user {
+		if r < 0x20 {
+			return "", fmt.Errorf("invalid username %q", user)
+		}
+	}
+	upper := strings.ToUpper(user)
+	if base, _, ok := strings.Cut(upper, "."); ok {
+		upper = base
+	}
+	switch upper {
+	case "CON", "PRN", "AUX", "NUL",
+		"COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
+		"LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9":
 		return "", fmt.Errorf("invalid username %q", user)
 	}
 	return filepath.Join(s.dir, user), nil
@@ -295,27 +315,7 @@ func writeJSON(path string, v any) error {
 // file behind. The library reveals what the user listens to, so it is kept
 // private.
 func writeFile(path string, data []byte) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".*.tmp")
-	if err != nil {
-		return err
-	}
-	if _, err := tmp.Write(data); err != nil {
-		_ = tmp.Close()
-		_ = os.Remove(tmp.Name())
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		_ = os.Remove(tmp.Name())
-		return err
-	}
-	if err := os.Rename(tmp.Name(), path); err != nil {
-		_ = os.Remove(tmp.Name())
-		return err
-	}
-	return nil
+	return fsutil.WriteFileAtomic(path, data)
 }
 
 // Added returns the tracks of after that before did not have, in order.

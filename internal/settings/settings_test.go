@@ -19,7 +19,7 @@ func TestLoadDefaultsWithoutFile(t *testing.T) {
 func TestSaveAndLoad(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "new")
 	wantFont := "Fira Sans,16,-1,5,400,0,0,0,0,0,0,0,0,0,0,1"
-	if err := Save(dir, Settings{Bitrate: 96, MinimizeToTray: true, LyricsFont: wantFont}); err != nil {
+	if err := Save(dir, Settings{Bitrate: 96, MinimizeToTray: true, LyricsFont: wantFont, BrowseGridView: true}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -27,8 +27,8 @@ func TestSaveAndLoad(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s.Bitrate != 96 || !s.MinimizeToTray || s.LyricsFont != wantFont {
-		t.Errorf("loaded %+v, want bitrate 96, minimize to tray, and lyrics font %q", s, wantFont)
+	if s.Bitrate != 96 || !s.MinimizeToTray || s.LyricsFont != wantFont || !s.BrowseGridView {
+		t.Errorf("loaded %+v, want bitrate 96, minimize to tray, lyrics font %q, and browse grid view", s, wantFont)
 	}
 }
 

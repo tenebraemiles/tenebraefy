@@ -78,7 +78,10 @@ func TestLastUser(t *testing.T) {
 func TestRejectsPathsInUsernames(t *testing.T) {
 	dir := t.TempDir()
 	s := NewStore(filepath.Join(dir, "library"))
-	for _, user := range []string{"../escape", "a/b", "..", ""} {
+	for _, user := range []string{
+		"../escape", "a/b", `a\b`, "..", ".", "",
+		"C:drive", "bad*name", "CON", "nul.txt", "COM1", "trailing.", "trailing ", "ctrl\x00char",
+	} {
 		if err := s.SavePlaylists(user, nil); err == nil {
 			t.Errorf("saved playlists for username %q", user)
 		}

@@ -5,6 +5,7 @@ package lyrics
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -42,10 +43,20 @@ func New() *Client {
 	return &Client{
 		http: &http.Client{
 			Timeout: 15 * time.Second,
+			CheckRedirect: func(req *http.Request, via []*http.Request) error {
+				if len(via) >= 5 {
+					return errors.New("stopped after 5 redirects")
+				}
+				if req.URL.Scheme != "https" && req.URL.Scheme != "http" {
+					return fmt.Errorf("disallowed redirect scheme %q", req.URL.Scheme)
+				}
+				return nil
+			},
 			Transport: &http.Transport{
 				MaxIdleConns:        8,
 				MaxIdleConnsPerHost: 4,
 				IdleConnTimeout:     30 * time.Second,
+				TLSClientConfig:     &tls.Config{MinVersion: tls.VersionTLS12},
 			},
 		},
 		baseURL: defaultBaseURL,

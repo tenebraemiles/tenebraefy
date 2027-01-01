@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"html"
 	"log/slog"
+	"net/url"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -49,8 +50,7 @@ const (
 type sidebarKind int
 
 const (
-	sidebarHome sidebarKind = iota
-	sidebarLiked
+	sidebarLiked sidebarKind = iota
 	sidebarAlbums
 	sidebarArtists
 	sidebarPlaylist
@@ -100,6 +100,7 @@ type Window struct {
 	repeatGen  int
 
 	trackNotifications bool
+	browseGrid         bool
 
 	window   *qt.QMainWindow
 	sidebar  *qt.QListWidget
@@ -373,8 +374,7 @@ func NewWindow(opts Options) *Window {
 
 	// --- Top Bar & KDE Menu ---
 	w.top = newTopBar()
-	w.top.back.OnClicked(w.navBack)
-	w.top.forward.OnClicked(w.navForward)
+	w.top.home.OnClicked(func() { w.openHome(true) })
 	w.window.SetMenuWidget(w.top.widget)
 	menu := w.top.menu
 
@@ -411,7 +411,7 @@ func NewWindow(opts Options) *Window {
 	w.queue = newQueuePanel(w)
 	w.window.AddDockWidget(qt.RightDockWidgetArea, w.queue.dock)
 	toggleQueue := add(w.queue.dock.ToggleViewAction())
-	if icon := qt.QIcon_FromTheme("view-media-playlist"); !icon.IsNull() {
+	if icon := uiIcon("view-media-playlist"); icon != nil && !icon.IsNull() {
 		toggleQueue.SetIcon(icon)
 	}
 	toggleQueue.SetToolTip("Show or hide the tracks playing next")
@@ -425,7 +425,7 @@ func NewWindow(opts Options) *Window {
 		action := newAction(text, shortcut, nil)
 		action.SetCheckable(true)
 		action.SetToolTip(tip)
-		if icon := qt.QIcon_FromTheme(iconName); !icon.IsNull() {
+		if icon := uiIcon(iconName); icon != nil && !icon.IsNull() {
 			action.SetIcon(icon)
 		}
 		views.AddAction(action)
@@ -484,11 +484,13 @@ func NewWindow(opts Options) *Window {
 	addShortcut("Ctrl+R", w.np.cycleRepeat)
 	addShortcut("Alt+Left", w.navBack)
 	addShortcut("Alt+Right", w.navForward)
+	addShortcut("Alt+Home", func() { w.openHome(true) })
 
 	w.tray = newTray(w)
 	if prefs, err := settings.Load(w.configDir); err == nil {
 		w.tray.setEnabled(prefs.MinimizeToTray)
 		w.trackNotifications = prefs.TrackNotifications
+		w.setBrowseGrid(prefs.BrowseGridView, false)
 	}
 
 	// Show Home by default, populated with cached library, profile, and
@@ -506,11 +508,6 @@ func NewWindow(opts Options) *Window {
 			if cachedPlaylists, ok := w.libStore.Playlists(lastUser); ok {
 				w.username = lastUser
 				w.setLibrary(lastUser, cachedPlaylists, false)
-				if len(w.entries) > 0 {
-					w.navigating = true
-					w.sidebar.SetCurrentRow(0)
-					w.navigating = false
-				}
 			}
 			if recent := w.libStore.RecentTracks(lastUser); len(recent) > 0 {
 				w.homePage.setData(&model.HomeData{RecentlyPlayed: recent})
@@ -875,26 +872,39 @@ func (w *Window) handleAuthCode(auth *daemon.ApiDeviceAuth) {
 	w.closeLogin()
 	w.status("Waiting for you to log in…")
 
+	safeURL := isSafeHTTPSURL(auth.Url)
 	escapedURL := html.EscapeString(auth.Url)
 	escapedCode := html.EscapeString(auth.Code)
-	text := fmt.Sprintf(
-		`<p>To log in, open <a href="%[1]s">%[1]s</a> and approve Tenebraefy.</p>`+
-			`<p>If asked for a code, enter:</p><p style="font-size: 20pt; font-weight: bold;">%[2]s</p>`,
-		escapedURL, escapedCode)
+	var text string
+	if safeURL {
+		text = fmt.Sprintf(
+			`<p>To log in, open <a href="%[1]s">%[1]s</a> and approve Tenebraefy.</p>`+
+				`<p>If asked for a code, enter:</p><p style="font-size: 20pt; font-weight: bold;">%[2]s</p>`,
+			escapedURL, escapedCode)
+	} else {
+		text = fmt.Sprintf(
+			`<p>To log in, open %[1]s and approve Tenebraefy.</p>`+
+				`<p>If asked for a code, enter:</p><p style="font-size: 20pt; font-weight: bold;">%[2]s</p>`,
+			escapedURL, escapedCode)
+	}
 
 	label := qt.NewQLabel3(text)
 	label.SetWordWrap(true)
-	label.SetOpenExternalLinks(true)
+	label.SetOpenExternalLinks(safeURL)
 	label.SetTextInteractionFlags(qt.TextBrowserInteraction)
 
 	authURL := auth.Url
 	openURL := func() {
+		if !isSafeHTTPSURL(authURL) {
+			return
+		}
 		u := qt.NewQUrl3(authURL)
 		qt.QDesktopServices_OpenUrl(u)
 		u.Delete()
 	}
 
 	open := qt.NewQPushButton3("Open browser")
+	open.SetEnabled(safeURL)
 	open.OnClicked(openURL)
 
 	layout := qt.NewQVBoxLayout2()
@@ -911,6 +921,11 @@ func (w *Window) handleAuthCode(auth *daemon.ApiDeviceAuth) {
 		w.loginShown = true
 		openURL()
 	}
+}
+
+func isSafeHTTPSURL(raw string) bool {
+	u, err := url.Parse(raw)
+	return err == nil && u.Scheme == "https" && u.Host != ""
 }
 
 func (w *Window) closeLogin() {
@@ -995,6 +1010,9 @@ func (w *Window) loadLibrary() {
 					w.np.applyStatus(status)
 				}
 				w.syncTrackViews()
+				if w.np.track.URI != "" && !w.np.like.IsEnabled() {
+					w.np.refreshLikedState(w.np.track.URI)
+				}
 				w.loadProfile(status.Username)
 			}
 		})
@@ -1144,16 +1162,14 @@ func (w *Window) resetLibrary() {
 	w.userPlaylists = nil
 	w.navHistory = nil
 	w.navIdx = -1
-	w.updateNavButtons()
 	w.sidebar.Clear()
 	w.showTracks("", "", false, nil)
 }
 
 func (w *Window) setLibrary(username string, playlists []model.Playlist, openDefault bool) {
 	w.userPlaylists = playlists
-	w.entries = make([]sidebarEntry, 0, len(playlists)+4)
+	w.entries = make([]sidebarEntry, 0, len(playlists)+3)
 	w.entries = append(w.entries,
-		sidebarEntry{kind: sidebarHome, name: "Home"},
 		sidebarEntry{kind: sidebarLiked, name: "♥ Liked Songs", uri: engine.LikedSongsURI(username), length: -1},
 		sidebarEntry{kind: sidebarAlbums, name: "Saved Albums"},
 		sidebarEntry{kind: sidebarArtists, name: "Followed Artists"},
@@ -1177,36 +1193,29 @@ func (w *Window) setLibrary(username string, playlists []model.Playlist, openDef
 	for i, entry := range w.entries {
 		item := qt.NewQListWidgetItem2(entry.name)
 		switch entry.kind {
-		case sidebarHome:
-			if ic := qt.QIcon_FromTheme("go-home"); !ic.IsNull() {
-				item.SetIcon(ic)
-			}
-			if prevMode == contentHome {
-				selectedRow = i
-			}
 		case sidebarLiked:
-			if ic := qt.QIcon_FromTheme("emblem-favorite"); !ic.IsNull() {
+			if ic := uiIcon("emblem-favorite"); ic != nil && !ic.IsNull() {
 				item.SetIcon(ic)
 			}
 			if prevMode == contentTracks && prevURI == entry.uri {
 				selectedRow = i
 			}
 		case sidebarAlbums:
-			if ic := qt.QIcon_FromTheme("media-optical"); !ic.IsNull() {
+			if ic := uiIcon("media-optical"); ic != nil && !ic.IsNull() {
 				item.SetIcon(ic)
 			}
 			if prevMode == contentSavedAlbums {
 				selectedRow = i
 			}
 		case sidebarArtists:
-			if ic := qt.QIcon_FromTheme("view-media-artist"); !ic.IsNull() {
+			if ic := uiIcon("view-media-artist"); ic != nil && !ic.IsNull() {
 				item.SetIcon(ic)
 			}
 			if prevMode == contentFollowedArtists {
 				selectedRow = i
 			}
 		case sidebarPlaylist:
-			if ic := qt.QIcon_FromTheme("view-media-playlist"); !ic.IsNull() {
+			if ic := uiIcon("view-media-playlist"); ic != nil && !ic.IsNull() {
 				item.SetIcon(ic)
 			}
 			if prevMode == contentTracks && prevURI == entry.uri {
@@ -1218,15 +1227,41 @@ func (w *Window) setLibrary(username string, playlists []model.Playlist, openDef
 	w.sidebar.SetUpdatesEnabled(true)
 	if selectedRow >= 0 {
 		w.sidebar.SetCurrentRow(selectedRow)
+	} else {
+		w.sidebar.SetCurrentRow(-1)
 	}
 	w.navigating = false
 
-	if openDefault && len(w.entries) > 0 {
-		// Start on Home (sidebar row 0).
-		w.navigating = true
-		w.sidebar.SetCurrentRow(0)
-		w.navigating = false
-		w.openSidebarEntry(0, true)
+	if openDefault {
+		w.openHome(true)
+	}
+}
+
+func (w *Window) setBrowseGrid(grid bool, persist bool) {
+	w.browseGrid = grid
+	if w.homePage != nil {
+		w.homePage.setGridMode(grid)
+	}
+	if w.searchPage != nil {
+		w.searchPage.setGridMode(grid)
+	}
+	if w.savedAlbumsPage != nil {
+		w.savedAlbumsPage.setGridMode(grid)
+	}
+	if w.followedArtistsPage != nil {
+		w.followedArtistsPage.setGridMode(grid)
+	}
+	if w.artistPage != nil {
+		w.artistPage.setGridMode(grid)
+	}
+	if persist {
+		prefs, err := settings.Load(w.configDir)
+		if err == nil && prefs.BrowseGridView != grid {
+			prefs.BrowseGridView = grid
+			if err := settings.Save(w.configDir, prefs); err != nil {
+				w.log.Warn("saving browse view mode", "error", err)
+			}
+		}
 	}
 }
 
@@ -1334,12 +1369,6 @@ func (w *Window) pushNav(target navTarget) {
 		w.navHistory = w.navHistory[len(w.navHistory)-64:]
 	}
 	w.navIdx = len(w.navHistory) - 1
-	w.updateNavButtons()
-}
-
-func (w *Window) updateNavButtons() {
-	w.top.back.SetEnabled(w.navIdx > 0)
-	w.top.forward.SetEnabled(w.navIdx >= 0 && w.navIdx < len(w.navHistory)-1)
 }
 
 func (w *Window) navBack() {
@@ -1347,7 +1376,6 @@ func (w *Window) navBack() {
 		return
 	}
 	w.navIdx--
-	w.updateNavButtons()
 	w.navigateTo(w.navHistory[w.navIdx])
 }
 
@@ -1356,7 +1384,6 @@ func (w *Window) navForward() {
 		return
 	}
 	w.navIdx++
-	w.updateNavButtons()
 	w.navigateTo(w.navHistory[w.navIdx])
 }
 
@@ -1369,7 +1396,7 @@ func (w *Window) navigateTo(t navTarget) {
 	}
 	switch t.mode {
 	case contentHome:
-		w.selectSidebarKind(sidebarHome, "")
+		w.sidebar.SetCurrentRow(-1)
 		w.openHome(false)
 	case contentSavedAlbums:
 		w.selectSidebarKind(sidebarAlbums, "")
@@ -1425,8 +1452,6 @@ func (w *Window) openSidebarEntry(row int, recordHistory bool) {
 	}
 	entry := w.entries[row]
 	switch entry.kind {
-	case sidebarHome:
-		w.openHome(recordHistory)
 	case sidebarAlbums:
 		w.openSavedAlbums(recordHistory)
 	case sidebarArtists:
@@ -1441,6 +1466,9 @@ func (w *Window) openHome(recordHistory bool) {
 	if recordHistory {
 		w.pushNav(navTarget{mode: contentHome})
 	}
+	w.navigating = true
+	w.sidebar.SetCurrentRow(-1)
+	w.navigating = false
 	w.mode = contentHome
 	w.songsAction.SetChecked(true)
 	w.updateListing()
@@ -2059,6 +2087,9 @@ func (w *Window) updateListing() {
 	w.heading.SetVisible(showTracksHeader)
 	w.playView.SetVisible(showTracksHeader && w.contextURI != "" && !w.empty)
 	w.filter.SetVisible(showTracksHeader && !w.empty && len(w.rawTracks) > 0)
+	if w.top != nil && w.top.home != nil {
+		w.top.home.SetChecked(browseActive && w.mode == contentHome)
+	}
 }
 
 func (w *Window) applyView() {
@@ -2089,6 +2120,9 @@ func (w *Window) alignBottomBar() {
 func (w *Window) setTrackLiked(uri string, liked bool, onDone func(ok bool)) {
 	e := w.engine
 	if e == nil || uri == "" {
+		if onDone != nil {
+			onDone(false)
+		}
 		return
 	}
 	go func() {
@@ -2113,6 +2147,11 @@ func (w *Window) setTrackLiked(uri string, liked bool, onDone func(ok bool)) {
 			}
 			if w.np.track.URI == uri {
 				w.np.setLikedUI(liked)
+			}
+			if w.mode == contentTracks && w.username != "" && w.contextURI == engine.LikedSongsURI(w.username) {
+				if row := w.sidebar.CurrentRow(); row >= 0 && row < len(w.entries) && w.entries[row].kind == sidebarLiked {
+					w.openContext(w.entries[row], false)
+				}
 			}
 			if onDone != nil {
 				onDone(true)

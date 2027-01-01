@@ -131,3 +131,15 @@ func TestLoggerSkipsDisabledLevels(t *testing.T) {
 		t.Errorf("unexpected output %q", buf.String())
 	}
 }
+
+func TestDefaultAudioBackend(t *testing.T) {
+	if got := defaultAudioBackend("windows"); got != "wasapi" {
+		t.Errorf("windows backend = %q, want wasapi", got)
+	}
+	if got := defaultAudioBackend("darwin"); got != "audio-toolbox" {
+		t.Errorf("darwin backend = %q, want audio-toolbox", got)
+	}
+	if got := defaultAudioBackend("linux"); got != "pulseaudio" {
+		t.Errorf("linux backend = %q, want pulseaudio", got)
+	}
+}

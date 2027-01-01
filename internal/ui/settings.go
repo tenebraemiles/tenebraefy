@@ -129,7 +129,7 @@ func (w *Window) showSettings() {
 	lyricsFontRow.AddWidget2(lyricsFontLabel.QWidget, 1)
 
 	chooseFontBtn := qt.NewQPushButton3("Choose…")
-	if ic := qt.QIcon_FromTheme("preferences-desktop-font"); !ic.IsNull() {
+	if ic := uiIcon("preferences-desktop-font"); ic != nil && !ic.IsNull() {
 		chooseFontBtn.SetIcon(ic)
 	}
 	resetFontBtn := qt.NewQPushButton3("Reset")

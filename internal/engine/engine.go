@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"sync"
 	"time"
@@ -68,7 +69,7 @@ func New(opts Options) (*Engine, error) {
 	cfg := &daemon.Config{
 		DeviceName:                opts.DeviceName,
 		DeviceType:                "computer",
-		AudioBackend:              "pulseaudio",
+		AudioBackend:              defaultAudioBackend(runtime.GOOS),
 		AudioDevice:               "default",
 		MixerControlName:          "Master",
 		Bitrate:                   bitrate,
@@ -118,6 +119,18 @@ func New(opts Options) (*Engine, error) {
 
 func statePath(configDir string) string {
 	return filepath.Join(configDir, "state.json")
+}
+
+// defaultAudioBackend picks the native playback backend for goos.
+func defaultAudioBackend(goos string) string {
+	switch goos {
+	case "windows":
+		return "wasapi"
+	case "darwin":
+		return "audio-toolbox"
+	default:
+		return "pulseaudio"
+	}
 }
 
 // ensureDeviceId stores a random device ID if there is none yet. The daemon

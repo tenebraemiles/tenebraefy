@@ -1,3 +1,5 @@
+//go:build linux && !nokf6
+
 #include "kf6.h"
 
 #include <QBoxLayout>
@@ -57,13 +59,6 @@ void kf6_init_about(const char *component, const char *display_name,
         QStringLiteral("0.15.0"),
         QStringLiteral("https://github.com/mappu/miqt"),
         KAboutLicense::MIT
-    );
-    about.addComponent(
-        QStringLiteral("hashicorp/golang-lru"),
-        QStringLiteral("Bounded thread-safe LRU caches"),
-        QStringLiteral("v2"),
-        QStringLiteral("https://github.com/hashicorp/golang-lru"),
-        KAboutLicense::MPL_V2
     );
     about.addComponent(
         QStringLiteral("golang.org/x/sync"),

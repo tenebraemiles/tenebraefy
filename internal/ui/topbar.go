@@ -11,14 +11,12 @@ import (
 const avatarSize = 32
 
 // topBar runs across the top of the window: the account button (whose menu
-// holds the application's commands), Back/Forward navigation buttons, and the
-// application name.
+// holds the application's commands), the Home button, and the application name.
 type topBar struct {
-	widget  *qt.QWidget
-	avatar  *qt.QToolButton
-	back    *qt.QToolButton
-	forward *qt.QToolButton
-	menu    *qt.QMenu
+	widget *qt.QWidget
+	avatar *qt.QToolButton
+	home   *qt.QToolButton
+	menu   *qt.QMenu
 	// account heads the menu with the name of the logged-in user.
 	account *qt.QAction
 }
@@ -41,16 +39,23 @@ func newTopBar() *topBar {
 	t.avatar.SetStyleSheet("QToolButton { border: none; padding: 2px; } " +
 		"QToolButton::menu-indicator { image: none; width: 0; }")
 
-	navBtn := func(themeIcon, fallback, tip string) *qt.QToolButton {
-		b := qt.NewQToolButton2()
-		setThemeIcon(b, themeIcon, fallback)
-		b.SetToolTip(tip)
-		b.SetAutoRaise(true)
-		b.SetEnabled(false)
-		return b
+	t.home = qt.NewQToolButton2()
+	if ic := uiIcon("go-home"); ic != nil && !ic.IsNull() {
+		t.home.SetIcon(ic)
 	}
-	t.back = navBtn("go-previous", "←", "Back (Alt+Left)")
-	t.forward = navBtn("go-next", "→", "Forward (Alt+Right)")
+	homeIconSize := qt.NewQSize2(20, 20)
+	t.home.SetIconSize(homeIconSize)
+	homeIconSize.Delete()
+	t.home.SetText("Home")
+	t.home.SetToolButtonStyle(qt.ToolButtonTextBesideIcon)
+	t.home.SetToolTip("Home (Alt+Home)")
+	t.home.SetCheckable(true)
+	t.home.SetStyleSheet(
+		"QToolButton { background: palette(button); border: 1px solid palette(mid); " +
+			"border-radius: 6px; padding: 4px 12px; font-weight: bold; } " +
+			"QToolButton:hover { background: palette(alternate-base); border-color: palette(highlight); } " +
+			"QToolButton:checked { background: palette(highlight); color: palette(highlighted-text); " +
+			"border-color: palette(highlight); }")
 
 	logo := qt.NewQLabel2()
 	logo.SetPixmap(AppIcon().PixmapWithExtent(28))
@@ -65,9 +70,8 @@ func newTopBar() *topBar {
 	leftLayout := qt.NewQHBoxLayout2()
 	leftLayout.SetContentsMargins(0, 0, 0, 0)
 	leftLayout.AddWidget(t.avatar.QWidget)
-	leftLayout.AddSpacing(8)
-	leftLayout.AddWidget(t.back.QWidget)
-	leftLayout.AddWidget(t.forward.QWidget)
+	leftLayout.AddSpacing(10)
+	leftLayout.AddWidget(t.home.QWidget)
 	leftLayout.AddStretch()
 	left.SetLayout(leftLayout.QLayout)
 
@@ -139,6 +143,51 @@ func roundAvatar(picture *qt.QPixmap, name string, size int, dpr float64) *qt.QP
 		font := qt.NewQFont()
 		font.SetBold(true)
 		font.SetPixelSize(max(px/2, 1))
+		p.SetFont(font)
+		font.Delete()
+		penColor := qt.NewQColor2(qt.White)
+		p.SetPen(penColor)
+		penColor.Delete()
+		p.DrawText7(0, 0, px, px, int(qt.AlignCenter), initial(name))
+	}
+	p.End()
+
+	pixmap := qt.QPixmap_FromImage(img)
+	pixmap.SetDevicePixelRatio(dpr)
+	return pixmap
+}
+
+// roundedSquareCover draws picture cropped into a rounded square card, or a
+// colored monogram placeholder when picture is nil.
+func roundedSquareCover(picture *qt.QPixmap, name string, size int, dpr float64) *qt.QPixmap {
+	px := max(int(float64(size)*dpr+0.5), 1)
+	img := qt.NewQImage3(px, px, qt.QImage__Format_ARGB32_Premultiplied)
+	defer img.Delete()
+	img.Fill2(qt.Transparent)
+
+	p := qt.NewQPainter2(img.QPaintDevice)
+	defer p.Delete()
+	p.SetRenderHint(qt.QPainter__Antialiasing)
+	p.SetRenderHint(qt.QPainter__SmoothPixmapTransform)
+	radius := 8.0 * dpr
+	clip := qt.NewQPainterPath()
+	defer clip.Delete()
+	clip.AddRoundedRect2(0, 0, float64(px), float64(px), radius, radius)
+	p.SetClipPath(clip)
+
+	if picture != nil {
+		scaled := picture.Scaled3(px, px, qt.KeepAspectRatioByExpanding, qt.SmoothTransformation)
+		p.DrawPixmap11((px-scaled.Width())/2, (px-scaled.Height())/2, scaled.Width(), scaled.Height(), scaled)
+	} else {
+		p.SetPenWithStyle(qt.NoPen)
+		brush := qt.NewQBrush3(avatarColor(name))
+		p.SetBrush(brush)
+		brush.Delete()
+		p.DrawRect2(0, 0, px, px)
+
+		font := qt.NewQFont()
+		font.SetBold(true)
+		font.SetPixelSize(max(px/3, 1))
 		p.SetFont(font)
 		font.Delete()
 		penColor := qt.NewQColor2(qt.White)

@@ -3,7 +3,9 @@ package ui
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/devgianlu/go-librespot/daemon"
@@ -20,54 +22,265 @@ const (
 	queueColDuration
 )
 
-// queueRefreshDelay coalesces the bursts of events a track change produces
-// into a single refresh.
-const queueRefreshDelay = 200 * time.Millisecond
+const (
+	// queueRefreshDelay coalesces the bursts of events a track change produces
+	// into a single refresh.
+	queueRefreshDelay = 200 * time.Millisecond
+	queueCoverSize    = 44
+)
 
-// queuePanel is the dock listing what plays from the current track on, in the
-// order it plays: the shuffled order when shuffle is on.
+// queuePanel is the dock showing the currently playing track in a dedicated
+// pinned card at the top, clearly separated from the upcoming queue and context
+// tracks below.
 type queuePanel struct {
 	w *Window
 
-	dock  *qt.QDockWidget
-	tree  *qt.QTreeWidget
-	timer *qt.QTimer
+	dock *qt.QDockWidget
 
-	boldFont   *qt.QFont
+	// Pinned "Now Playing" header card.
+	nowCard     *qt.QFrame
+	nowHeading  *qt.QLabel
+	nowCover    *qt.QLabel
+	nowTitle    *qt.QLabel
+	nowArtist   *qt.QLabel
+	nowDuration *qt.QLabel
+	coverURL    string
+
+	// Upcoming tracks area ("Next in queue" + "Next from <context>").
+	upcomingPage  *qt.QWidget
+	queuedSection *qt.QWidget
+	queuedHeading *qt.QLabel
+	queuedTree    *qt.QTreeWidget
+	nextSection   *qt.QWidget
+	nextHeading   *qt.QLabel
+	shuffleBadge  *qt.QLabel
+	tree          *qt.QTreeWidget
+	empty         *qt.QLabel
+	stack         *qt.QStackedWidget
+	timer         *qt.QTimer
+
 	italicFont *qt.QFont
 
 	// gen is bumped by every refresh, and cancel aborts any active poll loop.
 	gen    int
 	cancel context.CancelFunc
 	last   *model.PlayQueue
+
+	// queuedTracks and nextTracks map top-level row indices in queuedTree and
+	// tree to their model.Track for right-click context menus.
+	queuedTracks map[int]model.Track
+	nextTracks   map[int]model.Track
 }
 
 func newQueuePanel(w *Window) *queuePanel {
-	q := &queuePanel{w: w}
+	q := &queuePanel{
+		w:            w,
+		queuedTracks: make(map[int]model.Track),
+		nextTracks:   make(map[int]model.Track),
+	}
+
+	// --- Pinned "Now Playing" card ---
+	q.nowCard = qt.NewQFrame2()
+	q.nowCard.SetFrameShape(qt.QFrame__StyledPanel)
+	q.nowCard.SetStyleSheet(
+		"QFrame { background: palette(alternate-base); border: 1px solid palette(mid); border-radius: 6px; } " +
+			"QLabel { background: transparent; border: none; }")
+
+	q.nowHeading = qt.NewQLabel3("NOW PLAYING")
+	q.nowHeading.SetStyleSheet("font-size: 8pt; font-weight: bold; color: palette(highlight); letter-spacing: 0.6px;")
+
+	q.nowCover = qt.NewQLabel2()
+	q.nowCover.SetFixedSize2(queueCoverSize, queueCoverSize)
+	q.nowCover.SetAlignment(qt.AlignCenter)
+
+	q.nowTitle = qt.NewQLabel3("Nothing playing")
+	q.nowTitle.SetStyleSheet("font-weight: bold; font-size: 10pt;")
+	q.nowTitle.SetSizePolicy2(qt.QSizePolicy__Ignored, qt.QSizePolicy__Preferred)
+
+	q.nowArtist = qt.NewQLabel2()
+	q.nowArtist.SetStyleSheet("color: palette(placeholder-text); font-size: 9pt;")
+	q.nowArtist.SetSizePolicy2(qt.QSizePolicy__Ignored, qt.QSizePolicy__Preferred)
+
+	q.nowDuration = qt.NewQLabel2()
+	q.nowDuration.SetStyleSheet("color: palette(placeholder-text); font-size: 9pt;")
+	q.nowDuration.SetAlignment(qt.AlignRight | qt.AlignVCenter)
+
+	nowMeta := qt.NewQVBoxLayout2()
+	nowMeta.SetContentsMargins(0, 0, 0, 0)
+	nowMeta.SetSpacing(2)
+	nowMeta.AddWidget(q.nowTitle.QWidget)
+	nowMeta.AddWidget(q.nowArtist.QWidget)
+
+	nowTrackRow := qt.NewQHBoxLayout2()
+	nowTrackRow.SetContentsMargins(0, 2, 0, 0)
+	nowTrackRow.SetSpacing(10)
+	nowTrackRow.AddWidget(q.nowCover.QWidget)
+	nowTrackRow.AddLayout2(nowMeta.QLayout, 1)
+	nowTrackRow.AddWidget(q.nowDuration.QWidget)
+
+	nowCardLayout := qt.NewQVBoxLayout2()
+	nowCardLayout.SetContentsMargins(10, 8, 10, 10)
+	nowCardLayout.SetSpacing(4)
+	nowCardLayout.AddWidget(q.nowHeading.QWidget)
+	nowCardLayout.AddLayout(nowTrackRow.QLayout)
+	q.nowCard.SetLayout(nowCardLayout.QLayout)
+
+	// Choose distinct, high-contrast section accents adapted to the active theme.
+	darkTheme := q.nowCard.Palette().ColorWithCr(qt.QPalette__Window).Lightness() < 128
+	queuedAccent := "#b87a00"
+	nextAccent := "#1e874b"
+	if darkTheme {
+		queuedAccent = "#f0b429"
+		nextAccent = "#2ecc71"
+	}
+
+	configureQueueTree := func(t *qt.QTreeWidget, tracks *map[int]model.Track) {
+		t.SetColumnCount(3)
+		t.SetHeaderLabels([]string{"Title", "Artist", "Duration"})
+		t.SetRootIsDecorated(false)
+		t.SetIndentation(0)
+		t.SetUniformRowHeights(true)
+		t.SetAlternatingRowColors(false)
+		t.SetFrameShape(qt.QFrame__NoFrame)
+		t.SetContextMenuPolicy(qt.CustomContextMenu)
+		t.SetStyleSheet(
+			"QTreeWidget { background: transparent; border: none; } " +
+				"QTreeWidget::item { padding: 4px 2px; border-radius: 3px; } " +
+				"QTreeWidget::item:hover { background: palette(alternate-base); }")
+		h := t.Header()
+		h.SetStretchLastSection(false)
+		h.SetMinimumSectionSize(44)
+		h.SetSectionResizeMode(qt.QHeaderView__Interactive)
+		h.ResizeSection(queueColTitle, 130)
+		h.ResizeSection(queueColArtist, 100)
+		h.ResizeSection(queueColDuration, 68)
+		t.OnItemDoubleClicked(func(item *qt.QTreeWidgetItem, _ int) { q.skipTo(item) })
+		t.OnCustomContextMenuRequested(func(pos *qt.QPoint) {
+			item := t.ItemAt(pos)
+			if item == nil {
+				return
+			}
+			idx := t.IndexOfTopLevelItem(item)
+			if tr, ok := (*tracks)[idx]; ok {
+				w.showTrackContextMenu(tr, "", -1, t.Viewport().MapToGlobalWithQPoint(pos))
+			}
+		})
+	}
+
+	// --- "Next in queue" section (visible only when user has queued tracks) ---
+	queuedBanner := qt.NewQFrame2()
+	queuedBanner.SetStyleSheet(fmt.Sprintf(
+		"QFrame { background: palette(alternate-base); border: none; border-left: 3px solid %s; border-radius: 4px; } "+
+			"QLabel { background: transparent; border: none; }",
+		queuedAccent))
+	q.queuedHeading = qt.NewQLabel3("NEXT IN QUEUE")
+	q.queuedHeading.SetStyleSheet(fmt.Sprintf(
+		"font-size: 8pt; font-weight: bold; color: %s; letter-spacing: 0.6px;",
+		queuedAccent))
+	q.queuedHeading.SetSizePolicy2(qt.QSizePolicy__Ignored, qt.QSizePolicy__Preferred)
+	qbLayout := qt.NewQHBoxLayout2()
+	qbLayout.SetContentsMargins(8, 5, 8, 5)
+	qbLayout.AddWidget2(q.queuedHeading.QWidget, 1)
+	queuedBanner.SetLayout(qbLayout.QLayout)
+
+	q.queuedTree = qt.NewQTreeWidget2()
+	configureQueueTree(q.queuedTree, &q.queuedTracks)
+	q.queuedTree.SetHeaderHidden(true)
+
+	q.queuedSection = qt.NewQWidget2()
+	qsLayout := qt.NewQVBoxLayout2()
+	qsLayout.SetContentsMargins(0, 0, 0, 4)
+	qsLayout.SetSpacing(4)
+	qsLayout.AddWidget(queuedBanner.QWidget)
+	qsLayout.AddWidget(q.queuedTree.QWidget)
+	q.queuedSection.SetLayout(qsLayout.QLayout)
+	q.queuedSection.SetVisible(false)
+
+	// --- "Next from <context>" section (colored banner ABOVE Title/Artist/Duration) ---
+	nextBanner := qt.NewQFrame2()
+	nextBanner.SetStyleSheet(fmt.Sprintf(
+		"QFrame { background: palette(alternate-base); border: none; border-left: 3px solid %s; border-radius: 4px; } "+
+			"QLabel { background: transparent; border: none; }",
+		nextAccent))
+	q.nextHeading = qt.NewQLabel3("NEXT UP")
+	q.nextHeading.SetStyleSheet(fmt.Sprintf(
+		"font-size: 8pt; font-weight: bold; color: %s; letter-spacing: 0.6px;",
+		nextAccent))
+	q.nextHeading.SetSizePolicy2(qt.QSizePolicy__Ignored, qt.QSizePolicy__Preferred)
+
+	q.shuffleBadge = qt.NewQLabel3("SHUFFLED")
+	q.shuffleBadge.SetStyleSheet("font-size: 7.5pt; font-weight: bold; color: palette(placeholder-text); letter-spacing: 0.4px;")
+	q.shuffleBadge.SetVisible(false)
+
+	nbLayout := qt.NewQHBoxLayout2()
+	nbLayout.SetContentsMargins(8, 5, 8, 5)
+	nbLayout.SetSpacing(6)
+	nbLayout.AddWidget2(q.nextHeading.QWidget, 1)
+	nbLayout.AddWidget(q.shuffleBadge.QWidget)
+	nextBanner.SetLayout(nbLayout.QLayout)
 
 	q.tree = qt.NewQTreeWidget2()
-	q.tree.SetColumnCount(3)
-	q.tree.SetHeaderLabels([]string{"Title", "Artist", "Duration"})
-	q.tree.SetRootIsDecorated(false)
-	q.tree.SetIndentation(0)
-	q.tree.SetUniformRowHeights(true)
-	q.tree.SetAlternatingRowColors(true)
-	header := q.tree.Header()
-	header.SetStretchLastSection(false)
-	header.SetSectionResizeMode2(queueColTitle, qt.QHeaderView__Stretch)
-	header.SetSectionResizeMode2(queueColArtist, qt.QHeaderView__Interactive)
-	header.SetSectionResizeMode2(queueColDuration, qt.QHeaderView__ResizeToContents)
-	header.ResizeSection(queueColArtist, 140)
-	q.tree.OnItemDoubleClicked(func(item *qt.QTreeWidgetItem, _ int) { q.skipTo(item) })
+	configureQueueTree(q.tree, &q.nextTracks)
+
+	// Keep column widths synchronized when the user resizes Title, Artist, or Duration.
+	syncingCols := false
+	syncHeader := func(src, dst *qt.QHeaderView) {
+		src.OnSectionResized(func(idx, _, newSize int) {
+			if syncingCols {
+				return
+			}
+			syncingCols = true
+			dst.ResizeSection(idx, newSize)
+			syncingCols = false
+		})
+	}
+	syncHeader(q.tree.Header(), q.queuedTree.Header())
+	syncHeader(q.queuedTree.Header(), q.tree.Header())
+
+	q.nextSection = qt.NewQWidget2()
+	nsLayout := qt.NewQVBoxLayout2()
+	nsLayout.SetContentsMargins(0, 0, 0, 0)
+	nsLayout.SetSpacing(4)
+	nsLayout.AddWidget(nextBanner.QWidget)
+	nsLayout.AddWidget2(q.tree.QWidget, 1)
+	q.nextSection.SetLayout(nsLayout.QLayout)
+
+	q.upcomingPage = qt.NewQWidget2()
+	upLayout := qt.NewQVBoxLayout2()
+	upLayout.SetContentsMargins(0, 0, 0, 0)
+	upLayout.SetSpacing(6)
+	upLayout.AddWidget(q.queuedSection)
+	upLayout.AddWidget2(q.nextSection, 1)
+	q.upcomingPage.SetLayout(upLayout.QLayout)
 
 	baseFont := q.tree.Font()
-	q.boldFont = qt.NewQFont5(baseFont)
-	q.boldFont.SetBold(true)
 	q.italicFont = qt.NewQFont5(baseFont)
 	q.italicFont.SetItalic(true)
 
+	q.empty = qt.NewQLabel3("No upcoming tracks")
+	q.empty.SetAlignment(qt.AlignCenter)
+	q.empty.SetWordWrap(true)
+	q.empty.SetStyleSheet("color: palette(placeholder-text); padding: 16px;")
+
+	q.stack = qt.NewQStackedWidget2()
+	q.stack.AddWidget(q.upcomingPage)
+	q.stack.AddWidget(q.empty.QWidget)
+
+	sep := qt.NewQFrame2()
+	sep.SetFrameShape(qt.QFrame__HLine)
+	sep.SetFrameShadow(qt.QFrame__Sunken)
+
+	container := qt.NewQWidget2()
+	layout := qt.NewQVBoxLayout2()
+	layout.SetContentsMargins(8, 8, 8, 8)
+	layout.SetSpacing(8)
+	layout.AddWidget(q.nowCard.QWidget)
+	layout.AddWidget(sep.QWidget)
+	layout.AddWidget2(q.stack.QWidget, 1)
+	container.SetLayout(layout.QLayout)
+
 	q.dock = qt.NewQDockWidget2("Playing Now")
-	q.dock.SetWidget(q.tree.QWidget)
+	q.dock.SetWidget(container)
 	q.dock.SetMinimumWidth(320)
 	q.dock.OnVisibilityChanged(func(visible bool) {
 		if visible {
@@ -81,7 +294,84 @@ func newQueuePanel(w *Window) *queuePanel {
 	q.timer.SetSingleShot(true)
 	q.timer.OnTimeout(q.fetch)
 
+	q.showEmpty()
 	return q
+}
+
+func (q *queuePanel) showEmpty() {
+	q.coverURL = ""
+	q.nowCover.Clear()
+	q.nowCover.SetVisible(false)
+	q.nowHeading.SetText("NOW PLAYING")
+	q.nowTitle.SetText("Nothing playing")
+	q.nowArtist.SetText("Pick a song or playlist to start listening")
+	q.nowDuration.SetText("")
+	q.queuedTree.Clear()
+	q.tree.Clear()
+	clear(q.queuedTracks)
+	clear(q.nextTracks)
+	q.queuedSection.SetVisible(false)
+	q.nextSection.SetVisible(false)
+	q.stack.SetCurrentWidget(q.empty.QWidget)
+}
+
+func (q *queuePanel) setCurrentTrack(t model.Track) {
+	name := t.Name
+	if name == "" {
+		name = "…"
+	}
+	q.nowTitle.SetText(name)
+	q.nowArtist.SetText(t.ArtistNames())
+	if t.DurationMs > 0 {
+		q.nowDuration.SetText(formatDuration(t.DurationMs))
+	} else {
+		q.nowDuration.SetText("")
+	}
+
+	if t.CoverURL == "" {
+		q.coverURL = ""
+		q.nowCover.Clear()
+		q.nowCover.SetVisible(false)
+		return
+	}
+	q.nowCover.SetVisible(true)
+	if t.CoverURL == q.coverURL {
+		return
+	}
+	q.coverURL = t.CoverURL
+	q.nowCover.Clear()
+	url := t.CoverURL
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		data, err := q.w.covers.get(ctx, url)
+		if err != nil {
+			return
+		}
+		mainthread.Start(func() {
+			if q.coverURL != url || q.w.quitting {
+				return
+			}
+			q.setCoverBytes(data)
+		})
+	}()
+}
+
+func (q *queuePanel) setCoverBytes(data []byte) {
+	pix := qt.NewQPixmap()
+	defer pix.Delete()
+	if !pix.LoadFromDataWithData(data) {
+		return
+	}
+	dpr := q.nowCover.DevicePixelRatioF()
+	if dpr <= 0 {
+		dpr = 1
+	}
+	px := max(int(float64(queueCoverSize)*dpr+0.5), 1)
+	scaled := pix.Scaled3(px, px, qt.KeepAspectRatio, qt.SmoothTransformation)
+	scaled.SetDevicePixelRatio(dpr)
+	q.nowCover.SetPixmap(scaled)
+	q.nowCover.SetVisible(true)
 }
 
 // stop cancels any scheduled or running play-queue poll.
@@ -180,47 +470,81 @@ func (q *queuePanel) show(queue *model.PlayQueue) {
 	}
 	q.last = queue
 
-	scroll := q.tree.VerticalScrollBar()
-	pos := scroll.Value()
-
-	q.tree.SetUpdatesEnabled(false)
-	defer q.tree.SetUpdatesEnabled(true)
-
-	q.tree.Clear()
 	if queue == nil || queue.Current == nil {
-		q.addGroup("Nothing playing")
+		q.showEmpty()
 		return
 	}
 
-	q.addGroup("Now playing")
-	current := q.addTrack(*queue.Current)
-	for col := range 3 {
-		current.SetFont(col, q.boldFont)
-	}
+	q.nowHeading.SetText("NOW PLAYING")
+	q.setCurrentTrack(*queue.Current)
 
-	if len(queue.Queued) > 0 {
-		q.addGroup("Next in queue")
+	scroll := q.tree.VerticalScrollBar()
+	pos := scroll.Value()
+
+	q.queuedTree.SetUpdatesEnabled(false)
+	q.tree.SetUpdatesEnabled(false)
+	defer func() {
+		q.queuedTree.SetUpdatesEnabled(true)
+		q.tree.SetUpdatesEnabled(true)
+	}()
+
+	q.queuedTree.Clear()
+	q.tree.Clear()
+	clear(q.queuedTracks)
+	clear(q.nextTracks)
+
+	pal := q.tree.Palette()
+	mutedBrush := qt.NewQBrush3(pal.ColorWithCr(qt.QPalette__PlaceholderText))
+	defer mutedBrush.Delete()
+
+	hasQueued := len(queue.Queued) > 0
+	hasNext := len(queue.Next) > 0 || !queue.Complete
+
+	q.queuedSection.SetVisible(hasQueued)
+	if hasQueued {
+		q.queuedHeading.SetText(fmt.Sprintf("NEXT IN QUEUE (%d)", len(queue.Queued)))
+		// Show column header on the queued list only when there is no "Next from"
+		// list below it, so columns remain resizable without duplicating headers.
+		q.queuedTree.SetHeaderHidden(hasNext)
 		for _, t := range queue.Queued {
-			q.addTrack(t)
+			q.addTrackTo(q.queuedTree, q.queuedTracks, t, mutedBrush)
+		}
+		if hasNext {
+			const rowH = 28
+			h := min(len(queue.Queued)*rowH+4, 132)
+			q.queuedTree.SetMaximumHeight(h)
+			q.queuedTree.SetMinimumHeight(min(h, rowH+4))
+		} else {
+			q.queuedTree.SetMinimumHeight(0)
+			q.queuedTree.SetMaximumHeight(16777215)
 		}
 	}
 
-	if len(queue.Next) > 0 || !queue.Complete {
-		heading := "Next from " + q.contextName(queue)
-		if queue.Shuffle {
-			heading += " (shuffled)"
-		}
-		q.addGroup(heading)
+	q.nextSection.SetVisible(hasNext)
+	if hasNext {
+		heading := "NEXT FROM " + strings.ToUpper(q.contextName(queue))
+		q.nextHeading.SetText(heading)
+		q.nextHeading.SetToolTip(heading)
+		q.shuffleBadge.SetVisible(queue.Shuffle)
 		for _, t := range queue.Next {
-			q.addTrack(t)
+			q.addTrackTo(q.tree, q.nextTracks, t, mutedBrush)
 		}
 		if !queue.Complete {
-			more := q.addGroup("More tracks load as playback continues")
+			more := qt.NewQTreeWidgetItem2([]string{"More tracks load as playback continues…"})
+			more.SetFlags(qt.ItemIsEnabled)
 			more.SetFont(queueColTitle, q.italicFont)
+			more.SetForeground(queueColTitle, mutedBrush)
+			q.tree.AddTopLevelItem(more)
+			more.SetFirstColumnSpanned(true)
 		}
 	}
 
-	scroll.SetValue(pos)
+	if hasQueued || hasNext {
+		q.stack.SetCurrentWidget(q.upcomingPage)
+		scroll.SetValue(pos)
+	} else {
+		q.stack.SetCurrentWidget(q.empty.QWidget)
+	}
 }
 
 func (q *queuePanel) contextName(queue *model.PlayQueue) string {
@@ -235,17 +559,7 @@ func (q *queuePanel) contextName(queue *model.PlayQueue) string {
 	return "this context"
 }
 
-// addGroup adds a heading row spanning every column.
-func (q *queuePanel) addGroup(title string) *qt.QTreeWidgetItem {
-	item := qt.NewQTreeWidgetItem2([]string{title})
-	item.SetFlags(qt.ItemIsEnabled)
-	item.SetFont(queueColTitle, q.boldFont)
-	q.tree.AddTopLevelItem(item)
-	item.SetFirstColumnSpanned(true)
-	return item
-}
-
-func (q *queuePanel) addTrack(t model.Track) *qt.QTreeWidgetItem {
+func (q *queuePanel) addTrackTo(tree *qt.QTreeWidget, trackMap map[int]model.Track, t model.Track, mutedBrush *qt.QBrush) *qt.QTreeWidgetItem {
 	name, duration := t.Name, ""
 	if name == "" {
 		name = "…"
@@ -258,16 +572,18 @@ func (q *queuePanel) addTrack(t model.Track) *qt.QTreeWidgetItem {
 	v := qt.NewQVariant14(t.URI)
 	item.SetData(queueColTitle, int(qt.UserRole), v)
 	v.Delete()
+	item.SetForeground(queueColArtist, mutedBrush)
+	item.SetForeground(queueColDuration, mutedBrush)
 	item.SetTextAlignment2(queueColDuration, qt.AlignRight|qt.AlignVCenter)
-	q.tree.AddTopLevelItem(item)
+	tree.AddTopLevelItem(item)
+	trackMap[tree.IndexOfTopLevelItem(item)] = t
 	return item
 }
 
-// skipTo jumps to the track in item, keeping the play order.
+// skipTo jumps to the upcoming track in item, keeping the play order.
 func (q *queuePanel) skipTo(item *qt.QTreeWidgetItem) {
 	uri := item.Data(queueColTitle, int(qt.UserRole)).ToString()
-	// Headings carry no track, and the first track is the one playing.
-	if uri == "" || q.tree.IndexOfTopLevelItem(item) == 1 {
+	if uri == "" {
 		return
 	}
 
@@ -327,5 +643,6 @@ func sameTrackRow(a, b model.Track) bool {
 		a.Name == b.Name &&
 		a.Album == b.Album &&
 		a.DurationMs == b.DurationMs &&
+		a.CoverURL == b.CoverURL &&
 		slices.Equal(a.Artists, b.Artists)
 }

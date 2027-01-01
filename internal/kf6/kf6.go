@@ -1,3 +1,5 @@
+//go:build linux && !nokf6
+
 // Package kf6 provides native KDE Frameworks 6 (KF6) integration on top of
 // Qt 6: KIconTheme, KStyleManager, KAboutData, KAboutApplicationDialog,
 // KColorSchemeManager/KColorSchemeMenu, KCrash, KDBusService, KNotification,
@@ -61,6 +63,14 @@ func NewDBusService(onActivate func()) *DBusService {
 	h := cgo.NewHandle(onActivate)
 	ptr := C.kf6_dbus_service_new(C.uintptr_t(h))
 	return &DBusService{ptr: ptr, handle: h}
+}
+
+func (d *DBusService) Close() {
+	if d == nil || d.ptr == nil {
+		return
+	}
+	d.ptr = nil
+	d.handle.Delete()
 }
 
 // AddColorSchemeMenu inserts KDE's native Color Scheme submenu (Breeze, Breeze

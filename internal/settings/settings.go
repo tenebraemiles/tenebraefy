@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+
+	"github.com/tenebraemiles/tenebraefy/internal/fsutil"
 )
 
 // Bitrates are the stream qualities, in kbps, that can be chosen.
@@ -43,6 +45,9 @@ type Settings struct {
 	// LyricsFont stores a Qt QFont.ToString() description for the lyrics panel;
 	// empty uses the application default font at +4 pt.
 	LyricsFont string `json:"lyrics_font,omitempty"`
+	// BrowseGridView displays Home, Search, Saved Albums, Followed Artists, and
+	// Artist tabs as graphical cover/portrait cards instead of tables.
+	BrowseGridView bool `json:"browse_grid_view,omitempty"`
 }
 
 func path(configDir string) string {
@@ -75,30 +80,11 @@ func Load(configDir string) (Settings, error) {
 
 // Save writes the settings to configDir, replacing the file atomically.
 func Save(configDir string, s Settings) error {
-	if err := os.MkdirAll(configDir, 0o700); err != nil {
-		return fmt.Errorf("creating config directory: %w", err)
-	}
-
 	data, err := json.MarshalIndent(s, "", "  ")
 	if err != nil {
 		return err
 	}
-
-	tmp, err := os.CreateTemp(configDir, "settings.json.*.tmp")
-	if err != nil {
-		return fmt.Errorf("writing settings: %w", err)
-	}
-	if _, err := tmp.Write(append(data, '\n')); err != nil {
-		_ = tmp.Close()
-		_ = os.Remove(tmp.Name())
-		return fmt.Errorf("writing settings: %w", err)
-	}
-	if err := tmp.Close(); err != nil {
-		_ = os.Remove(tmp.Name())
-		return fmt.Errorf("writing settings: %w", err)
-	}
-	if err := os.Rename(tmp.Name(), path(configDir)); err != nil {
-		_ = os.Remove(tmp.Name())
+	if err := fsutil.WriteFileAtomic(path(configDir), append(data, '\n')); err != nil {
 		return fmt.Errorf("writing settings: %w", err)
 	}
 	return nil

@@ -16,7 +16,7 @@ import (
 )
 
 // version is overridden at build time via -ldflags "-X main.version=...".
-var version = "0.1.0"
+var version = "0.2.0"
 
 func main() {
 	verbose := flag.Bool("v", false, "log debug messages")
@@ -46,7 +46,7 @@ func main() {
 		"tenebraefy",
 		"Tenebraefy",
 		version,
-		"A native KDE Spotify client powered by go-librespot",
+		"A native Qt 6 / KDE Spotify client powered by go-librespot",
 		"https://github.com/tenebraemiles/tenebraefy",
 		"tenebraefy.local",
 	)
@@ -79,13 +79,16 @@ func main() {
 		},
 	})
 
-	// Enforce a single running instance via KDE's KDBusService: launching
-	// tenebraefy again activates and raises the existing window.
-	_ = kf6.NewDBusService(window.Activate)
+	// Enforce a single running instance: launching tenebraefy again activates
+	// and raises the existing window.
+	singleInstance := kf6.NewDBusService(window.Activate)
+	defer singleInstance.Close()
 
 	window.Show()
 
-	os.Exit(qt.QApplication_Exec())
+	code := qt.QApplication_Exec()
+	singleInstance.Close()
+	os.Exit(code)
 }
 
 func dirs() (configDir, cacheDir string, err error) {

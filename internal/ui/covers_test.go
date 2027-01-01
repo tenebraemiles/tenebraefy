@@ -147,4 +147,74 @@ func TestModelURIHelpersAndFormatCount(t *testing.T) {
 	if got := formatCount(4500); got != "4.5K" {
 		t.Errorf("formatCount(4500) = %q", got)
 	}
+	if got := formatCardLabel("Eclipse Over Oslo", "Nocturne Pulse"); got != "Eclipse Over Oslo\nNocturne Pulse" {
+		t.Errorf("formatCardLabel = %q", got)
+	}
+	if items := artistsToGridItems([]model.Artist{{Name: "Band", Followers: 12000, ImageURL: "https://example/img"}}); len(items) != 1 || !items[0].circular || items[0].subtitle != "12.0K followers" {
+		t.Errorf("artistsToGridItems = %+v", items)
+	}
+}
+
+func TestGridLeftPadding(t *testing.T) {
+	cases := []struct {
+		listW int
+		sb    int
+		sbVis bool
+		count int
+		want  int
+	}{
+		{listW: 0, sb: 14, sbVis: false, count: 6, want: 0},
+		{listW: 672, sb: 14, sbVis: false, count: 0, want: 0},
+		{listW: 160, sb: 14, sbVis: false, count: 6, want: 0},
+		// 672 - 14 - 4 = 654 -> 3 cols (498px); visibleW=672 -> (672-498)/2 = 87.
+		{listW: 672, sb: 14, sbVis: false, count: 6, want: 87},
+		// Same width with scrollbar visible -> visibleW=658 -> (658-498)/2 = 80.
+		{listW: 672, sb: 14, sbVis: true, count: 6, want: 80},
+		// Right at 4-col boundary: 682 - 14 - 4 = 664 -> 4 cols, maxSafePad=0 (doesn't wrap to 3).
+		{listW: 682, sb: 14, sbVis: false, count: 6, want: 0},
+		// Wide window with only 4 items -> centers all 4 items.
+		{listW: 1200, sb: 14, sbVis: false, count: 4, want: (1200 - 4*cardGridWidth) / 2},
+		// Wide window with 20 items -> 7 cols (1162px) inside 1182px layoutW.
+		{listW: 1200, sb: 14, sbVis: false, count: 20, want: (1200 - 7*cardGridWidth) / 2},
+	}
+	for _, tc := range cases {
+		if got := gridLeftPadding(tc.listW, tc.sb, tc.sbVis, tc.count); got != tc.want {
+			t.Errorf("gridLeftPadding(%d, %d, %v, %d) = %d, want %d", tc.listW, tc.sb, tc.sbVis, tc.count, got, tc.want)
+		}
+	}
+}
+
+func TestSecurityURLValidatorsAndLyricsCache(t *testing.T) {
+	cache := newCoverCache()
+	for _, bad := range []string{"", "file:///etc/passwd", "javascript:alert(1)", "ftp://example.com/a.jpg", "https://"} {
+		if _, err := cache.get(context.Background(), bad); err == nil {
+			t.Errorf("coverCache.get(%q) succeeded, want error", bad)
+		}
+	}
+
+	if !isSafeHTTPSURL("https://accounts.spotify.com/activate") {
+		t.Error("expected valid https URL to pass isSafeHTTPSURL")
+	}
+	for _, bad := range []string{"http://example.com", "file:///C:/Windows/win.ini", "javascript:alert(1)", "ms-msdt:/id", ""} {
+		if isSafeHTTPSURL(bad) {
+			t.Errorf("isSafeHTTPSURL(%q) = true, want false", bad)
+		}
+	}
+
+	lc := newLyricsCache(2)
+	ly1 := &model.Lyrics{Provider: "A"}
+	ly2 := &model.Lyrics{Provider: "B"}
+	ly3 := &model.Lyrics{Provider: "C"}
+	lc.Add("u1", ly1)
+	lc.Add("u2", ly2)
+	if got, ok := lc.Get("u1"); !ok || got != ly1 {
+		t.Fatalf("expected u1 hit")
+	}
+	lc.Add("u3", ly3) // evicts u2
+	if _, ok := lc.Get("u2"); ok {
+		t.Error("expected u2 to be evicted")
+	}
+	if got, ok := lc.Get("u3"); !ok || got != ly3 {
+		t.Error("expected u3 hit")
+	}
 }

@@ -4,7 +4,6 @@ go 1.26.0
 
 require (
 	github.com/devgianlu/go-librespot v0.10.8
-	github.com/hashicorp/golang-lru/v2 v2.0.7
 	github.com/mappu/miqt v0.15.0
 	golang.org/x/sync v0.25.0
 )
@@ -18,6 +17,7 @@ require (
 	github.com/godbus/dbus/v5 v5.2.4 // indirect
 	github.com/google/uuid v1.6.0 // indirect
 	github.com/grandcat/zeroconf v1.0.0 // indirect
+	github.com/hashicorp/golang-lru/v2 v2.0.7 // indirect
 	github.com/jfreymuth/pulse v0.1.3 // indirect
 	github.com/miekg/dns v1.1.75 // indirect
 	github.com/oapi-codegen/runtime v1.11.0 // indirect

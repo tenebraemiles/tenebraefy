@@ -970,7 +970,16 @@ func (p *AppPlayer) handleApiRequest(req ApiRequest) (any, error) {
 		reply := apiReply(req)
 		spc, username := p.sess.Spclient(), p.sess.Username()
 		p.goDetached(libraryRequestTimeout, func(ctx context.Context) {
-			if err := spc.CollectionWrite(ctx, username, spclient.CollectionSetLikedSongs, data.Uris, !data.Liked); err != nil {
+			canonical := make([]string, len(data.Uris))
+			for i, uri := range data.Uris {
+				id, err := librespot.SpotifyIdFromUri(uri)
+				if err != nil {
+					reply.done(nil, fmt.Errorf("invalid track uri %s: %w", uri, err))
+					return
+				}
+				canonical[i] = id.Uri()
+			}
+			if err := spc.CollectionWrite(ctx, username, spclient.CollectionSetLikedSongs, canonical, !data.Liked); err != nil {
 				reply.done(nil, libraryError("failed writing liked songs", err))
 				return
 			}

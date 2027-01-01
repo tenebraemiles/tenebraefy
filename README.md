@@ -5,7 +5,7 @@
 <h1 align="center">Tenebraefy</h1>
 
 <p align="center">
-  A native KDE Frameworks 6 / Qt 6 Spotify client written in Go.
+  A native Qt 6 / KDE Frameworks 6 Spotify client for Linux and Windows 11, written in Go.
 </p>
 
 > [!CAUTION]
@@ -31,7 +31,7 @@ KDE Frameworks 6 (`KF6`) integration.
 ## Features
 
 - Log in with a Spotify pairing code; credentials are remembered securely (`0600`)
-- Native **KDE Frameworks 6** integration: Breeze style & icon theme, live Color Scheme switcher, `KStatusNotifierItem` Plasma tray (click to toggle, middle-click play/pause, wheel to adjust volume), `KNotification` track alerts, `KMessageWidget` inline banners, `KDBusService` single-instance activation, `KAboutApplicationDialog`, and `KCrash`
+- Native **KDE Frameworks 6** integration on Linux (Breeze style & icon theme, live Color Scheme switcher, `KStatusNotifierItem` Plasma tray, `KNotification` track alerts, `KMessageWidget` inline banners, `KDBusService` single-instance activation, `KAboutApplicationDialog`, and `KCrash`) and native **Windows 11** Qt 6 support (**WASAPI** audio, Per-Monitor DPI v2, system tray & toast notifications, Dark/Light/System color scheme switcher, crisp HiDPI vector icons, and authenticated single-instance activation)
 - **MPRIS2** D-Bus support for Linux/Plasma media keys and lockscreen controls
 - Starts on **Home** (Recently Played, Top Tracks, Top Artists) and restores your **Playing Now** list and track position **paused** on launch without autoplaying
 - Full library browsing: **Liked Songs**, **Saved Albums**, **Followed Artists**, and **Playlists** (with instant disk caching on startup)
@@ -44,12 +44,14 @@ KDE Frameworks 6 (`KF6`) integration.
 
 ## Installation
 
-Prebuilt packages for **Arch Linux**, **AppImage**, **Fedora (RPM)**, and **Debian / Ubuntu (DEB)** are available on the [Releases](https://github.com/tenebraemiles/tenebraefy/releases) page:
+Prebuilt packages for **Arch Linux**, **AppImage**, **Fedora (RPM)**, **Debian / Ubuntu (DEB)**, and **Windows 11 (Installer & Portable ZIP)** are available on the [Releases](https://github.com/tenebraemiles/tenebraefy/releases) page:
 
 - **Arch Linux**: `sudo pacman -U tenebraefy-*.pkg.tar.zst`
 - **Fedora**: `sudo dnf install ./tenebraefy-*.rpm`
 - **Debian / Ubuntu**: `sudo apt install ./tenebraefy_*.deb`
 - **AppImage**: `chmod +x Tenebraefy-*.AppImage && ./Tenebraefy-*.AppImage`
+- **Windows 11 Installer**: Run `Tenebraefy-*-windows-x86_64-setup.exe`
+- **Windows 11 Portable**: Extract `Tenebraefy-*-windows-x86_64-portable.zip` and run `tenebraefy.exe`
 
 ## Building from source
 
@@ -65,6 +67,13 @@ On Arch Linux:
 
 ```sh
 sudo pacman -S go gcc pkgconf qt6-base kcoreaddons kiconthemes kcolorscheme kconfig kconfigwidgets knotifications kstatusnotifieritem kwidgetsaddons kxmlgui kdbusaddons kcrash alsa-lib flac libogg libvorbis mpg123
+```
+
+On Windows 11 (MSYS2 **UCRT64** shell):
+
+```sh
+pacman -S --needed mingw-w64-ucrt-x86_64-toolchain mingw-w64-ucrt-x86_64-pkgconf mingw-w64-ucrt-x86_64-qt6-base mingw-w64-ucrt-x86_64-libogg mingw-w64-ucrt-x86_64-libvorbis mingw-w64-ucrt-x86_64-flac mingw-w64-ucrt-x86_64-mpg123
+pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/package-windows.ps1
 ```
 
 ### Build and run
@@ -91,6 +100,7 @@ Each package format can also be built locally into `dist/`:
 - **Fedora RPM**: `scripts/package-fedora.sh` (uses `packaging/rpm/tenebraefy.spec`)
 - **Debian / Ubuntu DEB**: `scripts/package-deb.sh [distro]` (auto-detects distro tag from `/etc/os-release`)
 - **AppImage**: `scripts/package-appimage.sh`
+- **Windows 11 Portable ZIP & Installer**: `scripts/package-windows.ps1` (from MSYS2 UCRT64; uses `packaging/windows/tenebraefy.rc`, `tenebraefy.manifest`, and `tenebraefy.iss`)
 - **Third-party notices**: `python3 scripts/third_party_notices.py` (regenerates `THIRD-PARTY-NOTICES.md`)
 
 The icon is drawn in `assets/tenebraefy.svg`; after changing it, run `go generate ./assets` (needs `rsvg-convert`) to re-render the PNGs embedded in the binary.
@@ -99,10 +109,10 @@ The icon is drawn in `assets/tenebraefy.svg`; after changing it, run `go generat
 
 On first run, your browser opens a Spotify pairing page and the app shows the same link with a code. Approve it there, and the library loads.
 
-- Credentials: `~/.config/tenebraefy/state.json` (mode `0600`, cleared via **Log out**)
-- Settings: `~/.config/tenebraefy/settings.json`
-- Library, profile, recent tracks & playback session cache: `~/.cache/tenebraefy/library/`
-- Encrypted audio cache: `~/.cache/tenebraefy/audio/` (up to 1 GB)
+- Credentials: `~/.config/tenebraefy/state.json` on Linux, `%AppData%\tenebraefy\state.json` on Windows (cleared via **Log out**)
+- Settings: `~/.config/tenebraefy/settings.json` (or `%AppData%\tenebraefy\settings.json`)
+- Library, profile, recent tracks & playback session cache: `~/.cache/tenebraefy/library/` (or `%LocalAppData%\tenebraefy\library\`)
+- Encrypted audio cache: `~/.cache/tenebraefy/audio/` (or `%LocalAppData%\tenebraefy\audio\`, up to 1 GB)
 
 ## Layout
 
@@ -110,7 +120,8 @@ On first run, your browser opens a Spotify pairing page and the app shows the sa
 | --- | --- |
 | `cmd/tenebraefy` | Entry point |
 | `internal/engine` | Runs the go-librespot daemon in-process and talks to it over channels |
-| `internal/kf6` | Native KDE Frameworks 6 CGO bridge |
+| `internal/fsutil` | Cross-platform atomic file replacement (with Windows contention retries) |
+| `internal/kf6` | Native KDE Frameworks 6 bridge on Linux and pure Qt 6 platform layer on Windows 11 |
 | `internal/library` | Local disk cache for playlists, tracks, profile, recently played, and playback session |
 | `internal/lyrics` | LRCLIB synced/plain lyrics fallback client and LRC parser |
 | `internal/model` | Shared track, album, artist, playlist, and queue types |
@@ -131,8 +142,7 @@ Tenebraefy is built on top of several excellent open-source projects, libraries,
 | --- | --- | --- |
 | [go-librespot](https://github.com/devgianlu/go-librespot) (`v0.10.8`, patched in `third_party/`) | In-process Spotify Connect engine, audio streaming, MPRIS2, and internal Spotify protocols | GPL-3.0 |
 | [MIQT](https://github.com/mappu/miqt) | Go bindings for Qt 6 Widgets | MIT |
-| [hashicorp/golang-lru](https://github.com/hashicorp/golang-lru) (`v2`) | Thread-safe bounded LRU caches for covers, lyrics, and metadata | MPL-2.0 |
-| [golang.org/x/sync](https://pkg.go.dev/golang.org/x/sync) | `singleflight` request deduplication | BSD-3-Clause |
+| [golang.org/x/sync](https://pkg.go.dev/golang.org/x/sync) | `singleflight` and `errgroup` concurrency primitives | BSD-3-Clause |
 
 Notable transitive Go libraries used via `go-librespot` include [godbus/dbus](https://github.com/godbus/dbus) (BSD-2-Clause), [jfreymuth/pulse](https://github.com/jfreymuth/pulse) (MIT), [xlab/vorbis-go](https://github.com/xlab/vorbis-go) (MIT), [coder/websocket](https://github.com/coder/websocket) (ISC), [grandcat/zeroconf](https://github.com/grandcat/zeroconf) (MIT), [google.golang.org/protobuf](https://protobuf.dev/) (BSD-3-Clause), [devgianlu/shannon](https://github.com/devgianlu/shannon) (Apache-2.0), [cenkalti/backoff](https://github.com/cenkalti/backoff) (MIT), [rs/cors](https://github.com/rs/cors) (MIT), and [sirupsen/logrus](https://github.com/sirupsen/logrus) (MIT).
 

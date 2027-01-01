@@ -6,16 +6,20 @@ package webapi
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
 	"golang.org/x/sync/errgroup"
+	"golang.org/x/sync/singleflight"
 
 	"github.com/tenebraemiles/tenebraefy/internal/model"
 )
@@ -52,19 +56,31 @@ type Client struct {
 	baseURL  string
 	getToken TokenFunc
 
-	mu        sync.Mutex
-	token     string
-	tokenTime time.Time
+	mu         sync.Mutex
+	token      string
+	tokenTime  time.Time
+	tokenGroup singleflight.Group
 }
 
 func New(getToken TokenFunc) *Client {
 	return &Client{
 		http: &http.Client{
 			Timeout: 15 * time.Second,
+			CheckRedirect: func(req *http.Request, via []*http.Request) error {
+				if len(via) >= 3 {
+					return errors.New("stopped after 3 redirects")
+				}
+				// Never leak the Spotify Bearer token across hosts or schemes.
+				if len(via) > 0 && (!strings.EqualFold(req.URL.Host, via[0].URL.Host) || req.URL.Scheme != via[0].URL.Scheme) {
+					return errors.New("refusing cross-origin redirect")
+				}
+				return nil
+			},
 			Transport: &http.Transport{
 				MaxIdleConns:        12,
 				MaxIdleConnsPerHost: 6,
 				IdleConnTimeout:     30 * time.Second,
+				TLSClientConfig:     &tls.Config{MinVersion: tls.VersionTLS12},
 			},
 		},
 		baseURL:  defaultBaseURL,
@@ -74,18 +90,44 @@ func New(getToken TokenFunc) *Client {
 
 func (c *Client) cachedToken(ctx context.Context) (string, error) {
 	c.mu.Lock()
-	defer c.mu.Unlock()
-
 	if c.token != "" && time.Since(c.tokenTime) < tokenTTL {
-		return c.token, nil
+		tok := c.token
+		c.mu.Unlock()
+		return tok, nil
 	}
+	c.mu.Unlock()
 
-	token, err := c.getToken(ctx)
-	if err != nil {
-		return "", fmt.Errorf("getting access token: %w", err)
+	// Deduplicate concurrent refreshes without holding c.mu across I/O.
+	ch := c.tokenGroup.DoChan("token", func() (any, error) {
+		c.mu.Lock()
+		if c.token != "" && time.Since(c.tokenTime) < tokenTTL {
+			tok := c.token
+			c.mu.Unlock()
+			return tok, nil
+		}
+		c.mu.Unlock()
+
+		fetchCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		token, err := c.getToken(fetchCtx)
+		if err != nil {
+			return "", fmt.Errorf("getting access token: %w", err)
+		}
+		c.mu.Lock()
+		c.token, c.tokenTime = token, time.Now()
+		c.mu.Unlock()
+		return token, nil
+	})
+
+	select {
+	case res := <-ch:
+		if res.Err != nil {
+			return "", res.Err
+		}
+		return res.Val.(string), nil
+	case <-ctx.Done():
+		return "", ctx.Err()
 	}
-	c.token, c.tokenTime = token, time.Now()
-	return token, nil
 }
 
 func (c *Client) dropToken(bad string) {

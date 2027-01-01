@@ -81,12 +81,7 @@ func newNowPlaying(w *Window) *nowPlaying {
 
 	style := qt.QApplication_Style()
 	icon := func(p qt.QStyle__StandardPixmap) *qt.QIcon { return style.StandardIcon(p, nil, nil) }
-	themeIcon := func(name string) *qt.QIcon {
-		if ic := qt.QIcon_FromTheme(name); !ic.IsNull() {
-			return ic
-		}
-		return nil
-	}
+	themeIcon := uiIcon
 
 	np.playIcon = icon(qt.QStyle__SP_MediaPlay)
 	np.pauseIcon = icon(qt.QStyle__SP_MediaPause)
@@ -136,7 +131,7 @@ func newNowPlaying(w *Window) *nowPlaying {
 	defer iconSize18.Delete()
 
 	np.like = qt.NewQToolButton2()
-	np.like.SetIconSize(iconSize18)
+	np.like.SetIconSize(iconSize20)
 	np.like.SetAutoRaise(true)
 	np.like.SetEnabled(false)
 	np.like.SetToolTip("Save to Liked Songs")
@@ -351,6 +346,7 @@ func (np *nowPlaying) toggleLike() {
 	if np.track.URI == "" || np.w.engine == nil {
 		return
 	}
+	np.likeGen++
 	uri := np.track.URI
 	want := !np.trackLiked
 	np.setLikedUI(want)
@@ -399,6 +395,7 @@ func (np *nowPlaying) refreshLikedState(uri string) {
 		defer cancel()
 		states, err := e.GetLiked(ctx, []string{uri})
 		if err != nil {
+			np.w.log.Warn("reading liked state", "uri", uri, "error", err)
 			return
 		}
 		liked := states[uri]
@@ -519,11 +516,11 @@ func (np *nowPlaying) setTrack(track model.Track) {
 	np.position.SetRange(0, max(track.DurationMs, 0))
 	np.duration.SetText(formatDuration(track.DurationMs))
 
-	if uriChanged && track.URI != "" {
+	if track.URI != "" && (uriChanged || (np.w.engine != nil && !np.like.IsEnabled())) {
 		np.refreshLikedState(track.URI)
-		if track.CoverURL == "" {
-			np.maybeNotifyTrack(track, nil)
-		}
+	}
+	if uriChanged && track.URI != "" && track.CoverURL == "" {
+		np.maybeNotifyTrack(track, nil)
 	}
 }
 
@@ -677,10 +674,10 @@ func setElidedText(l *qt.QLabel, text string) {
 	l.SetText(l.FontMetrics().ElidedText(text, qt.ElideRight, l.Width()))
 }
 
-// setThemeIcon gives b the icon theme's icon called name, or the text
-// fallback when the theme has none.
+// setThemeIcon gives b the icon theme's icon called name (falling back to a
+// crisp vector icon on platforms without a Freedesktop icon theme, or text).
 func setThemeIcon(b *qt.QToolButton, name, fallback string) {
-	if icon := qt.QIcon_FromTheme(name); !icon.IsNull() {
+	if icon := uiIcon(name); icon != nil && !icon.IsNull() {
 		b.SetIcon(icon)
 	} else {
 		b.SetText(fallback)
