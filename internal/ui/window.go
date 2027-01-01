@@ -631,6 +631,7 @@ func (w *Window) Activate() {
 // after a color scheme, palette, or style change (e.g., Dark/Light toggle on
 // Windows 11).
 func (w *Window) refreshTheme() {
+	qt.QPixmapCache_Clear()
 	setThemeIcon(w.newPlaylistBtn, "list-add", "+")
 	if ic := uiIcon("media-playback-start"); ic != nil && !ic.IsNull() {
 		w.playView.SetIcon(ic)
@@ -665,6 +666,18 @@ func (w *Window) refreshTheme() {
 	w.queue.refreshTheme()
 	if w.eq != nil {
 		w.eq.refreshTheme()
+	}
+	// Force immediate repaint of all visible widgets and top-level windows so
+	// buttons and controls update immediately without waiting for mouse hover.
+	for _, widget := range qt.QApplication_AllWidgets() {
+		if widget != nil && widget.IsVisible() {
+			widget.Update()
+		}
+	}
+	for _, top := range qt.QApplication_TopLevelWidgets() {
+		if top != nil && top.IsWindow() && top.IsVisible() {
+			top.Repaint()
+		}
 	}
 }
 
@@ -1410,7 +1423,7 @@ func (w *Window) setLibrary(username string, playlists []model.Playlist, openDef
 	w.userPlaylists = playlists
 	w.entries = make([]sidebarEntry, 0, len(playlists)+3)
 	w.entries = append(w.entries,
-		sidebarEntry{kind: sidebarLiked, name: "♥ Liked Songs", uri: engine.LikedSongsURI(username), length: -1},
+		sidebarEntry{kind: sidebarLiked, name: "Liked Songs", uri: engine.LikedSongsURI(username), length: -1},
 		sidebarEntry{kind: sidebarAlbums, name: "Saved Albums"},
 		sidebarEntry{kind: sidebarArtists, name: "Followed Artists"},
 	)

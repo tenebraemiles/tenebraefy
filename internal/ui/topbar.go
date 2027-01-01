@@ -49,7 +49,7 @@ func newTopBar() *topBar {
 	t.home.SetToolTip("Home (Alt+Home)")
 	t.home.SetCheckable(true)
 	t.home.SetStyleSheet(
-		"QToolButton { background: palette(button); border: 1px solid palette(mid); " +
+		"QToolButton { background: palette(button); color: palette(button-text); border: 1px solid palette(mid); " +
 			"border-radius: 6px; padding: 4px 12px; font-weight: bold; } " +
 			"QToolButton:hover { background: palette(alternate-base); border-color: palette(highlight); } " +
 			"QToolButton:checked { background: palette(highlight); color: palette(highlighted-text); " +

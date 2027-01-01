@@ -194,12 +194,13 @@ func applyResolvedTheme(dark bool) {
 	applyingTheme = true
 	defer func() { applyingTheme = false }()
 
-	st := qt.QApplication_Style()
-	if st == nil || !strings.EqualFold(st.ObjectName(), "Fusion") {
-		if fusion := qt.QStyleFactory_Create("Fusion"); fusion != nil {
-			qt.QApplication_SetStyle(fusion)
-			st = fusion
-		}
+	// Always install a fresh Fusion style instance so Qt tears down and rebuilds
+	// QStyleSheetStyle rule/brush caches across all widgets on every switch.
+	st := qt.QStyleFactory_Create("Fusion")
+	if st != nil {
+		qt.QApplication_SetStyle(st)
+	} else {
+		st = qt.QApplication_Style()
 	}
 
 	var p *qt.QPalette
@@ -209,6 +210,7 @@ func applyResolvedTheme(dark bool) {
 		p = buildLightPalette(st)
 	}
 	qt.QApplication_SetPalette(p)
+	qt.QPixmapCache_Clear()
 	appliedDark = dark
 	themeApplied = true
 
@@ -230,11 +232,14 @@ func repolishAllWidgets(dark bool) {
 			st.Unpolish(w)
 			st.Polish(w)
 		}
-		w.Update()
+		if w.IsVisible() {
+			w.Update()
+		}
 	}
 	for _, w := range qt.QApplication_TopLevelWidgets() {
 		if w != nil && w.IsWindow() && w.IsVisible() {
 			applyPlatformTitleBar(w.WinId(), dark)
+			w.Repaint()
 		}
 	}
 }
