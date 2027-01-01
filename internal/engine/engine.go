@@ -381,6 +381,24 @@ func (e *Engine) SetEqualizer(cfg player.EqualizerConfig) {
 	}
 }
 
+// SetVisualizerActive enables or disables post-EQ audio capture for the live
+// spectrum visualizer.
+func (e *Engine) SetVisualizerActive(on bool) {
+	if e != nil && e.app != nil {
+		e.app.SetVisualizerActive(on)
+	}
+}
+
+// SnapshotAudio copies the most recent mono PCM samples into dst and returns
+// the monotonic frame counter.
+func (e *Engine) SnapshotAudio(dst []float32) uint64 {
+	if e == nil || e.app == nil {
+		clear(dst)
+		return 0
+	}
+	return e.app.SnapshotAudio(dst)
+}
+
 func (e *Engine) SetStreamQuality(ctx context.Context, bitrate int) error {
 	_, err := e.call(ctx, daemon.ApiRequestTypeSetStreamQuality, bitrate)
 	return err

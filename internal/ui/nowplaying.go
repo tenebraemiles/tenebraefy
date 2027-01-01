@@ -43,12 +43,13 @@ type nowPlaying struct {
 	devices *qt.QToolButton
 	// eq opens the 10-band audio equalizer dialog (highlighted while active).
 	eq *qt.QToolButton
-	// songs, coverView and lyrics switch the middle panel between the song
-	// list, the album cover and the lyrics; the window gives them its view
-	// actions.
-	songs     *qt.QToolButton
-	coverView *qt.QToolButton
-	lyrics    *qt.QToolButton
+	// songs, coverView, lyrics, and visualizer switch the middle panel between
+	// the song list, the album cover, the lyrics, and the live spectrum
+	// visualizer; the window gives them its view actions.
+	songs      *qt.QToolButton
+	coverView  *qt.QToolButton
+	lyrics     *qt.QToolButton
+	visualizer *qt.QToolButton
 	// trackInfo holds the cover, title, and like button at the left.
 	trackInfo *qt.QWidget
 	layout    *qt.QHBoxLayout
@@ -176,6 +177,7 @@ func newNowPlaying(w *Window) *nowPlaying {
 	np.songs = qt.NewQToolButton2()
 	np.coverView = qt.NewQToolButton2()
 	np.lyrics = qt.NewQToolButton2()
+	np.visualizer = qt.NewQToolButton2()
 	np.devices = qt.NewQToolButton2()
 	setThemeIcon(np.devices, "audio-speakers", "Devices")
 	np.devices.SetIconSize(iconSize18)
@@ -194,7 +196,7 @@ func newNowPlaying(w *Window) *nowPlaying {
 		}
 	})
 	np.queue = qt.NewQToolButton2()
-	for _, b := range []*qt.QToolButton{np.songs, np.coverView, np.lyrics, np.eq, np.devices, np.queue} {
+	for _, b := range []*qt.QToolButton{np.songs, np.coverView, np.lyrics, np.visualizer, np.eq, np.devices, np.queue} {
 		b.SetAutoRaise(true)
 	}
 
@@ -204,6 +206,7 @@ func newNowPlaying(w *Window) *nowPlaying {
 	leftLayout.AddWidget(np.songs.QWidget)
 	leftLayout.AddWidget(np.coverView.QWidget)
 	leftLayout.AddWidget(np.lyrics.QWidget)
+	leftLayout.AddWidget(np.visualizer.QWidget)
 	leftLayout.AddStretch()
 	leftLayout.AddWidget(np.shuffle.QWidget)
 	left.SetLayout(leftLayout.QLayout)

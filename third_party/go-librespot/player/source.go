@@ -49,7 +49,8 @@ type SwitchingAudioSource struct {
 	fadePos          int       // samples of tail already mixed
 	scratch          []float32 // reusable buffer for fill and fade-in reads
 
-	eq *Equalizer
+	eq  *Equalizer
+	tap *AudioTap
 }
 
 // NewSwitchingAudioSource creates an audio source that switches seamlessly
@@ -125,6 +126,12 @@ func (s *SwitchingAudioSource) SetEqualizer(eq *Equalizer) {
 	s.eq = eq
 }
 
+func (s *SwitchingAudioSource) SetAudioTap(tap *AudioTap) {
+	s.cond.L.Lock()
+	defer s.cond.L.Unlock()
+	s.tap = tap
+}
+
 func (s *SwitchingAudioSource) Read(p []float32) (n int, err error) {
 	s.cond.L.Lock()
 	defer s.cond.L.Unlock()
@@ -134,8 +141,13 @@ func (s *SwitchingAudioSource) Read(p []float32) (n int, err error) {
 	} else {
 		n, err = s.readCrossfade(p)
 	}
-	if n > 0 && s.eq != nil {
-		s.eq.Process(p[:n])
+	if n > 0 {
+		if s.eq != nil {
+			s.eq.Process(p[:n])
+		}
+		if s.tap != nil {
+			s.tap.Write(p[:n])
+		}
 	}
 	return n, err
 }

@@ -14,7 +14,7 @@ const (
 	cardIconSize     = 136
 	cardGridWidth    = 166
 	cardGridHeight   = 206
-	cardFetchWorkers = 6
+	cardFetchWorkers = 10
 )
 
 type gridItem struct {

@@ -113,7 +113,7 @@ type Window struct {
 	playView       *qt.QToolButton
 	filter   *qt.QLineEdit
 	tracks   *qt.QTableWidget
-	// listing switches between tracks, empty message, browse pages, cover view, and lyrics.
+	// listing switches between tracks, empty message, browse pages, cover view, lyrics, and visualizer.
 	listing *qt.QStackedWidget
 	message *qt.QLabel
 	empty   bool
@@ -140,14 +140,17 @@ type Window struct {
 	saveStateTimer   *qt.QTimer
 	periodicSave     *qt.QTimer
 	layoutSaveTimer  *qt.QTimer
+	filterTimer      *qt.QTimer
 
 	lyrics            *lyricsView
 	coverView         *coverView
+	visualizer        *visualizerView
 	eqAction          *qt.QAction
 	toggleQueueAction *qt.QAction
 	songsAction       *qt.QAction
 	coverAction       *qt.QAction
 	lyricsAction      *qt.QAction
+	visualizerAction  *qt.QAction
 	login             *qt.QDialog
 
 	themeRefreshPending bool
@@ -194,7 +197,7 @@ func NewWindow(opts Options) *Window {
 		newEngine: opts.NewEngine,
 		configDir: opts.ConfigDir,
 		libStore:  libStore,
-		covers:    newCoverCache(),
+		covers:    newCoverCacheWithDir(opts.CacheDir),
 		navIdx:    -1,
 		sortCol:   colNumber,
 	}
@@ -284,11 +287,22 @@ func NewWindow(opts Options) *Window {
 	w.heading = qt.NewQLabel2()
 	w.heading.SetStyleSheet("font-size: 16pt; font-weight: bold;")
 
+	w.filterTimer = qt.NewQTimer2(w.window.QObject)
+	w.filterTimer.SetSingleShot(true)
+	w.filterTimer.OnTimeout(w.applyFilterAndSort)
+
 	w.filter = qt.NewQLineEdit2()
 	w.filter.SetPlaceholderText("Filter tracks… (Ctrl+F)")
 	w.filter.SetClearButtonEnabled(true)
 	w.filter.SetMaximumWidth(260)
-	w.filter.OnTextChanged(func(string) { w.applyFilterAndSort() })
+	w.filter.OnTextChanged(func(text string) {
+		if text == "" {
+			w.filterTimer.Stop()
+			w.applyFilterAndSort()
+			return
+		}
+		w.filterTimer.Start(90)
+	})
 	w.filter.SetVisible(false)
 
 	w.tracks = qt.NewQTableWidget2()
@@ -349,6 +363,8 @@ func NewWindow(opts Options) *Window {
 	w.listing.AddWidget(w.lyrics.widget)
 	w.coverView = newCoverView(w)
 	w.listing.AddWidget(w.coverView.widget)
+	w.visualizer = newVisualizerView(w)
+	w.listing.AddWidget(w.visualizer.widget)
 
 	w.homePage = newHomeView(w)
 	w.listing.AddWidget(w.homePage.widget)
@@ -458,8 +474,10 @@ func NewWindow(opts Options) *Window {
 		"media-album-cover", w.np.coverView)
 	w.lyricsAction = viewAction("&Lyrics", "Ctrl+3", "Show the lyrics of the playing song",
 		"view-media-lyrics", w.np.lyrics)
+	w.visualizerAction = viewAction("&Visualizer", "Ctrl+4", "Show the live audio spectrum visualizer",
+		"view-media-visualizer", w.np.visualizer)
 	w.songsAction.SetChecked(true)
-	for _, action := range []*qt.QAction{w.songsAction, w.coverAction, w.lyricsAction} {
+	for _, action := range []*qt.QAction{w.songsAction, w.coverAction, w.lyricsAction, w.visualizerAction} {
 		action.OnToggled(func(checked bool) {
 			if checked {
 				w.applyView()
@@ -514,6 +532,7 @@ func NewWindow(opts Options) *Window {
 		w.tray.setEnabled(prefs.MinimizeToTray)
 		w.trackNotifications = prefs.TrackNotifications
 		w.setBrowseGrid(prefs.BrowseGridView, false)
+		w.visualizer.setModeKey(prefs.VisualizerMode)
 		w.restoreLayout(prefs)
 	}
 
@@ -577,6 +596,9 @@ func NewWindow(opts Options) *Window {
 		switch event.Type() {
 		case qt.QEvent__WindowStateChange:
 			w.tray.handleWindowStateChange()
+			if w.visualizer != nil {
+				w.visualizer.setWindowVisible(!w.window.IsMinimized() && w.window.IsVisible())
+			}
 		case qt.QEvent__ThemeChange:
 			kf6.SyncSystemColorScheme()
 			if !w.themeRefreshPending && !w.quitting {
@@ -653,6 +675,11 @@ func (w *Window) refreshTheme() {
 	if ic := uiIcon("view-media-lyrics"); ic != nil && !ic.IsNull() {
 		w.lyricsAction.SetIcon(ic)
 	}
+	if w.visualizerAction != nil {
+		if ic := uiIcon("view-media-visualizer"); ic != nil && !ic.IsNull() {
+			w.visualizerAction.SetIcon(ic)
+		}
+	}
 	w.top.refreshIcons()
 	w.np.refreshIcons()
 	w.refreshSidebarIcons()
@@ -663,6 +690,9 @@ func (w *Window) refreshTheme() {
 	w.savedAlbumsPage.refreshIcons()
 	w.followedArtistsPage.refreshIcons()
 	w.lyrics.refreshTheme()
+	if w.visualizer != nil {
+		w.visualizer.refreshTheme()
+	}
 	w.queue.refreshTheme()
 	if w.tray != nil {
 		w.tray.refreshTheme()
@@ -815,6 +845,9 @@ func (w *Window) shutdown() {
 	if w.layoutSaveTimer != nil {
 		w.layoutSaveTimer.Stop()
 	}
+	if w.filterTimer != nil {
+		w.filterTimer.Stop()
+	}
 	w.saveLayout()
 	if w.eq != nil {
 		w.eq.persist()
@@ -825,6 +858,9 @@ func (w *Window) shutdown() {
 	w.cancelViewPoll()
 	w.queue.stop()
 	w.lyrics.stop()
+	if w.visualizer != nil {
+		w.visualizer.close()
+	}
 	w.coverView.hide()
 	w.np.stopTimers()
 	w.tray.hide()
@@ -888,6 +924,9 @@ func (w *Window) startEngine() {
 	w.web = webapi.New(e.Token)
 	w.loginShown = false
 	w.lyrics.resetSession()
+	if w.visualizer != nil {
+		w.visualizer.syncEngineActive()
+	}
 	w.banner.Hide()
 	w.status("Connecting to Spotify…")
 	e.Start()
@@ -998,6 +1037,9 @@ func (w *Window) syncTrackViews() {
 	}
 	if w.coverAction != nil && w.coverAction.IsChecked() {
 		w.coverView.show(w.np.track)
+	}
+	if w.visualizerAction != nil && w.visualizerAction.IsChecked() {
+		w.visualizer.show(w.np.track)
 	}
 	w.lyrics.syncTimer()
 }
@@ -2327,6 +2369,8 @@ func (w *Window) updateListing() {
 		w.listing.SetCurrentWidget(w.lyrics.widget)
 	case w.coverAction != nil && w.coverAction.IsChecked():
 		w.listing.SetCurrentWidget(w.coverView.widget)
+	case w.visualizerAction != nil && w.visualizerAction.IsChecked():
+		w.listing.SetCurrentWidget(w.visualizer.widget)
 	case w.mode == contentHome:
 		w.listing.SetCurrentWidget(w.homePage.widget)
 	case w.mode == contentSearch:
@@ -2365,6 +2409,11 @@ func (w *Window) applyView() {
 		w.coverView.show(w.np.track)
 	} else {
 		w.coverView.hide()
+	}
+	if w.visualizerAction.IsChecked() {
+		w.visualizer.start(w.np.track)
+	} else {
+		w.visualizer.stop()
 	}
 	w.updateListing()
 }
@@ -2832,7 +2881,11 @@ func (w *Window) updateTracks(tracks []model.Track) {
 	}
 
 	w.tracks.SetUpdatesEnabled(false)
-	defer w.tracks.SetUpdatesEnabled(true)
+	prevBlocked := w.tracks.BlockSignals(true)
+	defer func() {
+		w.tracks.BlockSignals(prevBlocked)
+		w.tracks.SetUpdatesEnabled(true)
+	}()
 
 	if len(tracks) != len(prev) {
 		w.tracks.SetRowCount(len(tracks))

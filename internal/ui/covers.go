@@ -4,25 +4,31 @@ import (
 	"bytes"
 	"container/list"
 	"context"
+	"crypto/sha256"
 	"crypto/tls"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 	"sync"
 	"time"
 
 	"golang.org/x/sync/singleflight"
+
+	"github.com/tenebraemiles/tenebraefy/internal/fsutil"
 )
 
 const (
 	// maxCoverBytes bounds a single downloaded cover image.
 	maxCoverBytes = 4 << 20
 	// coverCacheMaxEntries bounds how many downloaded images stay in memory.
-	coverCacheMaxEntries = 64
-	// coverCacheMaxBytes caps total in-memory cover art bytes (16 MiB).
-	coverCacheMaxBytes = 16 << 20
+	coverCacheMaxEntries = 256
+	// coverCacheMaxBytes caps total in-memory cover art bytes (32 MiB).
+	coverCacheMaxBytes = 32 << 20
 	// coverFetchTimeout bounds a single image download.
 	coverFetchTimeout = 20 * time.Second
 )
@@ -33,10 +39,11 @@ type coverEntry struct {
 }
 
 // coverCache downloads cover art and keeps recently used images in a
-// byte-budgeted in-memory LRU cache, deduplicating concurrent requests for the
-// same URL.
+// byte-budgeted in-memory LRU cache backed by an optional on-disk cache,
+// deduplicating concurrent requests for the same URL.
 type coverCache struct {
-	http *http.Client
+	http    *http.Client
+	diskDir string
 
 	mu         sync.Mutex
 	maxEntries int
@@ -50,6 +57,14 @@ type coverCache struct {
 
 func newCoverCache() *coverCache {
 	return newCoverCacheWithLimits(coverCacheMaxEntries, coverCacheMaxBytes)
+}
+
+func newCoverCacheWithDir(cacheDir string) *coverCache {
+	c := newCoverCacheWithLimits(coverCacheMaxEntries, coverCacheMaxBytes)
+	if cacheDir != "" {
+		c.diskDir = filepath.Join(cacheDir, "covers")
+	}
+	return c
 }
 
 func newCoverCacheWithLimits(maxEntries, maxBytes int) *coverCache {
@@ -66,9 +81,9 @@ func newCoverCacheWithLimits(maxEntries, maxBytes int) *coverCache {
 				return nil
 			},
 			Transport: &http.Transport{
-				MaxIdleConns:        8,
-				MaxIdleConnsPerHost: 4,
-				IdleConnTimeout:     30 * time.Second,
+				MaxIdleConns:        16,
+				MaxIdleConnsPerHost: 12,
+				IdleConnTimeout:     45 * time.Second,
 				TLSClientConfig:     &tls.Config{MinVersion: tls.VersionTLS12},
 			},
 		},
@@ -77,6 +92,40 @@ func newCoverCacheWithLimits(maxEntries, maxBytes int) *coverCache {
 		byURL:      make(map[string]*list.Element, maxEntries),
 		order:      list.New(),
 	}
+}
+
+func (c *coverCache) diskPath(rawURL string) string {
+	if c.diskDir == "" {
+		return ""
+	}
+	sum := sha256.Sum256([]byte(rawURL))
+	return filepath.Join(c.diskDir, hex.EncodeToString(sum[:])+".img")
+}
+
+func (c *coverCache) readDisk(rawURL string) ([]byte, bool) {
+	p := c.diskPath(rawURL)
+	if p == "" {
+		return nil, false
+	}
+	info, err := os.Stat(p)
+	if err != nil || info.IsDir() || info.Size() <= 0 || info.Size() > maxCoverBytes {
+		return nil, false
+	}
+	data, err := os.ReadFile(p)
+	if err != nil || len(data) == 0 || len(data) > maxCoverBytes {
+		return nil, false
+	}
+	return data, true
+}
+
+func (c *coverCache) writeDiskAsync(rawURL string, data []byte) {
+	p := c.diskPath(rawURL)
+	if p == "" || len(data) == 0 || len(data) > maxCoverBytes {
+		return
+	}
+	go func() {
+		_ = fsutil.WriteFileAtomic(p, data)
+	}()
 }
 
 func (c *coverCache) lookup(url string) ([]byte, bool) {
@@ -147,6 +196,10 @@ func (c *coverCache) get(ctx context.Context, rawURL string) ([]byte, error) {
 		if data, ok := c.lookup(rawURL); ok {
 			return data, nil
 		}
+		if data, ok := c.readDisk(rawURL); ok {
+			c.put(rawURL, data)
+			return data, nil
+		}
 		fetchCtx, cancel := context.WithTimeout(context.Background(), coverFetchTimeout)
 		defer cancel()
 
@@ -190,6 +243,7 @@ func (c *coverCache) get(ctx context.Context, rawURL string) ([]byte, error) {
 			data = bytes.Clone(data)
 		}
 		c.put(rawURL, data)
+		c.writeDiskAsync(rawURL, data)
 		return data, nil
 	})
 

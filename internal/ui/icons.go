@@ -366,6 +366,22 @@ func renderFallbackPixmap(name string, fg *qt.QColor, disabled bool) *qt.QPixmap
 		p.FillPath(knobs, fillBrush)
 		knobs.Delete()
 
+	case "view-media-visualizer":
+		// Five crisp balanced audio spectrum bars with rounded caps.
+		bars := [5]struct {
+			x, h float64
+		}{
+			{4.0, 7.0},
+			{7.5, 13.5},
+			{11.0, 17.0},
+			{14.5, 11.5},
+			{18.0, 8.5},
+		}
+		for _, b := range bars {
+			path.AddRoundedRect2(b.x, 20.0-b.h, 2.2, b.h, 1.1, 1.1)
+		}
+		p.FillPath(path, fillBrush)
+
 	case "view-media-playlist":
 		path.MoveTo2(4, 6.5)
 		path.LineTo2(20, 6.5)

@@ -147,6 +147,9 @@ func (t *tray) hide() {
 // the first time so the user knows playback continues.
 func (t *tray) hideWindow() {
 	t.w.window.Hide()
+	if t.w.visualizer != nil {
+		t.w.visualizer.setWindowVisible(false)
+	}
 	t.syncToggleAction()
 	if !t.told {
 		t.told = true
@@ -173,6 +176,9 @@ func (t *tray) restore() {
 	t.w.window.Show()
 	t.w.window.Raise()
 	t.w.window.ActivateWindow()
+	if t.w.visualizer != nil {
+		t.w.visualizer.setWindowVisible(true)
+	}
 	t.syncToggleAction()
 }
 

@@ -70,7 +70,8 @@ type App struct {
 	// written on the player loop.
 	bitrate atomic.Int32
 
-	eq *player.Equalizer
+	eq  *player.Equalizer
+	tap *player.AudioTap
 
 	closed bool
 }
@@ -105,6 +106,7 @@ func New(opts *Options) (*App, error) {
 		logoutCh:   make(chan *AppPlayer),
 		client:     librespot.NewHttpClient(),
 		eq:         player.NewEqualizer(opts.Equalizer),
+		tap:        player.NewAudioTap(),
 	}
 	app.bitrate.Store(int32(app.cfg.Bitrate))
 
@@ -367,6 +369,7 @@ func (app *App) newAppPlayer(ctx context.Context, creds any) (_ *AppPlayer, err 
 		AudioOutputPipeWaitForReader: app.cfg.AudioOutputPipeWaitForReader,
 
 		Equalizer: app.eq,
+		AudioTap:  app.tap,
 	},
 	); err != nil {
 		return nil, fmt.Errorf("failed initializing player: %w", err)
@@ -380,6 +383,22 @@ func (app *App) SetEqualizer(cfg player.EqualizerConfig) {
 	if app != nil && app.eq != nil {
 		app.eq.Configure(cfg)
 	}
+}
+
+// SetVisualizerActive enables or disables the lock-free PCM audio tap.
+func (app *App) SetVisualizerActive(on bool) {
+	if app != nil && app.tap != nil {
+		app.tap.SetActive(on)
+	}
+}
+
+// SnapshotAudio copies the latest mono PCM samples for the visualizer.
+func (app *App) SnapshotAudio(dst []float32) uint64 {
+	if app == nil || app.tap == nil {
+		clear(dst)
+		return 0
+	}
+	return app.tap.Snapshot(dst)
 }
 
 func (app *App) runZeroconf(ctx context.Context) error {

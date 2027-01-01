@@ -24,20 +24,29 @@ func configureTrackTable(t *qt.QTableWidget) {
 	t.SetSelectionMode(qt.QAbstractItemView__SingleSelection)
 	t.SetAlternatingRowColors(true)
 	t.SetShowGrid(false)
-	t.VerticalHeader().SetVisible(false)
+	vh := t.VerticalHeader()
+	vh.SetVisible(false)
+	vh.SetSectionResizeMode(qt.QHeaderView__Fixed)
+	vh.SetDefaultSectionSize(28)
 	t.SetContextMenuPolicy(qt.CustomContextMenu)
 	header := t.HorizontalHeader()
 	header.SetSectionResizeMode(qt.QHeaderView__Interactive)
 	header.SetSectionResizeMode2(colTitle, qt.QHeaderView__Stretch)
-	header.SetSectionResizeMode2(colNumber, qt.QHeaderView__ResizeToContents)
-	header.SetSectionResizeMode2(colDuration, qt.QHeaderView__ResizeToContents)
+	header.SetSectionResizeMode2(colNumber, qt.QHeaderView__Fixed)
+	header.ResizeSection(colNumber, 52)
+	header.SetSectionResizeMode2(colDuration, qt.QHeaderView__Fixed)
+	header.ResizeSection(colDuration, 72)
 	header.ResizeSection(colArtist, 200)
 	header.ResizeSection(colAlbum, 200)
 }
 
 func fillTrackTable(t *qt.QTableWidget, tracks []model.Track) {
 	t.SetUpdatesEnabled(false)
-	defer t.SetUpdatesEnabled(true)
+	prevBlocked := t.BlockSignals(true)
+	defer func() {
+		t.BlockSignals(prevBlocked)
+		t.SetUpdatesEnabled(true)
+	}()
 
 	t.SetRowCount(len(tracks))
 	for row, tr := range tracks {
@@ -78,18 +87,27 @@ func configureAlbumTable(t *qt.QTableWidget) {
 	t.SetSelectionMode(qt.QAbstractItemView__SingleSelection)
 	t.SetAlternatingRowColors(true)
 	t.SetShowGrid(false)
-	t.VerticalHeader().SetVisible(false)
+	vh := t.VerticalHeader()
+	vh.SetVisible(false)
+	vh.SetSectionResizeMode(qt.QHeaderView__Fixed)
+	vh.SetDefaultSectionSize(28)
 	header := t.HorizontalHeader()
 	header.SetSectionResizeMode(qt.QHeaderView__Interactive)
 	header.SetSectionResizeMode2(0, qt.QHeaderView__Stretch)
 	header.ResizeSection(1, 220)
-	header.SetSectionResizeMode2(2, qt.QHeaderView__ResizeToContents)
-	header.SetSectionResizeMode2(3, qt.QHeaderView__ResizeToContents)
+	header.SetSectionResizeMode2(2, qt.QHeaderView__Fixed)
+	header.ResizeSection(2, 84)
+	header.SetSectionResizeMode2(3, qt.QHeaderView__Fixed)
+	header.ResizeSection(3, 72)
 }
 
 func fillAlbumTable(t *qt.QTableWidget, albums []model.Album) {
 	t.SetUpdatesEnabled(false)
-	defer t.SetUpdatesEnabled(true)
+	prevBlocked := t.BlockSignals(true)
+	defer func() {
+		t.BlockSignals(prevBlocked)
+		t.SetUpdatesEnabled(true)
+	}()
 
 	t.SetRowCount(len(albums))
 	for row, a := range albums {
@@ -124,17 +142,25 @@ func configureArtistTable(t *qt.QTableWidget) {
 	t.SetSelectionMode(qt.QAbstractItemView__SingleSelection)
 	t.SetAlternatingRowColors(true)
 	t.SetShowGrid(false)
-	t.VerticalHeader().SetVisible(false)
+	vh := t.VerticalHeader()
+	vh.SetVisible(false)
+	vh.SetSectionResizeMode(qt.QHeaderView__Fixed)
+	vh.SetDefaultSectionSize(28)
 	header := t.HorizontalHeader()
 	header.SetSectionResizeMode(qt.QHeaderView__Interactive)
 	header.SetSectionResizeMode2(0, qt.QHeaderView__Stretch)
 	header.ResizeSection(1, 260)
-	header.SetSectionResizeMode2(2, qt.QHeaderView__ResizeToContents)
+	header.SetSectionResizeMode2(2, qt.QHeaderView__Fixed)
+	header.ResizeSection(2, 96)
 }
 
 func fillArtistTable(t *qt.QTableWidget, artists []model.Artist) {
 	t.SetUpdatesEnabled(false)
-	defer t.SetUpdatesEnabled(true)
+	prevBlocked := t.BlockSignals(true)
+	defer func() {
+		t.BlockSignals(prevBlocked)
+		t.SetUpdatesEnabled(true)
+	}()
 
 	t.SetRowCount(len(artists))
 	for row, a := range artists {

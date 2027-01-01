@@ -71,6 +71,9 @@ type Settings struct {
 	Equalizer EqualizerSettings `json:"equalizer,omitempty"`
 	// ColorScheme stores the non-KDE color scheme choice ("system", "dark", "light").
 	ColorScheme string `json:"color_scheme,omitempty"`
+	// VisualizerMode stores the selected live audio visualizer style
+	// ("bars", "wave", "eclipse").
+	VisualizerMode string `json:"visualizer_mode,omitempty"`
 	// WindowGeometry is the base64-encoded QWidget::saveGeometry() bytes.
 	WindowGeometry string `json:"window_geometry,omitempty"`
 	// WindowState is the base64-encoded QMainWindow::saveState() bytes (docks, etc.).
