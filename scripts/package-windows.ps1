@@ -40,16 +40,22 @@ $VerPat = if ($VerParts.Length -ge 3 -and $VerParts[2] -ne '') { [int]$VerParts[
 # Embed Windows 11 Per-Monitor DPI v2 manifest, icon, and VERSIONINFO.
 $Windres = Get-Command windres -ErrorAction SilentlyContinue
 if ($Windres) {
-    Push-Location (Join-Path $RepoRoot "packaging/windows")
+    $WinPkgDir = Join-Path $RepoRoot "packaging/windows"
+    $TmpRc = Join-Path $WinPkgDir ".tenebraefy-build.rc"
+    Push-Location $WinPkgDir
     try {
-        & windres -O coff `
-            "-DAPP_VER_MAJOR=$VerMaj" `
-            "-DAPP_VER_MINOR=$VerMin" `
-            "-DAPP_VER_PATCH=$VerPat" `
-            "-DAPP_VER_STR=`"$Version`"" `
-            -i tenebraefy.rc -o $SysoPath
+        $RcText = @"
+#define APP_VER_MAJOR $VerMaj
+#define APP_VER_MINOR $VerMin
+#define APP_VER_PATCH $VerPat
+#define APP_VER_STR "$Version"
+#include "tenebraefy.rc"
+"@
+        Set-Content -Path $TmpRc -Value $RcText -Encoding ASCII
+        & windres -O coff -i $TmpRc -o $SysoPath
         if ($LASTEXITCODE -ne 0) { throw "windres failed with exit code $LASTEXITCODE" }
     } finally {
+        if (Test-Path $TmpRc) { Remove-Item -Force $TmpRc }
         Pop-Location
     }
 }
