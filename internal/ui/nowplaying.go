@@ -79,17 +79,13 @@ type nowPlaying struct {
 func newNowPlaying(w *Window) *nowPlaying {
 	np := &nowPlaying{w: w, widget: qt.NewQWidget2(), lastNonZeroVol: 100}
 
-	style := qt.QApplication_Style()
-	icon := func(p qt.QStyle__StandardPixmap) *qt.QIcon { return style.StandardIcon(p, nil, nil) }
-	themeIcon := uiIcon
-
-	np.playIcon = icon(qt.QStyle__SP_MediaPlay)
-	np.pauseIcon = icon(qt.QStyle__SP_MediaPause)
 	np.emptyIcon = qt.NewQIcon()
-	np.volumeIcon = icon(qt.QStyle__SP_MediaVolume)
-	np.mutedIcon = icon(qt.QStyle__SP_MediaVolumeMuted)
-	np.likedIcon = themeIcon("emblem-favorite")
-	np.unlikedIcon = themeIcon("favorite")
+	np.playIcon = uiIcon("media-playback-start")
+	np.pauseIcon = uiIcon("media-playback-pause")
+	np.volumeIcon = uiIcon("audio-volume-high")
+	np.mutedIcon = uiIcon("audio-volume-muted")
+	np.likedIcon = uiIcon("emblem-favorite")
+	np.unlikedIcon = uiIcon("favorite")
 
 	np.cover = qt.NewQLabel2()
 	np.cover.SetFixedSize2(coverSize, coverSize)
@@ -137,23 +133,25 @@ func newNowPlaying(w *Window) *nowPlaying {
 	np.like.SetToolTip("Save to Liked Songs")
 	np.like.OnClicked(np.toggleLike)
 
-	button := func(p qt.QStyle__StandardPixmap, tip string, action func(*engine.Engine, context.Context) error) *qt.QToolButton {
+	button := func(iconName, fallback, tip string, action func(*engine.Engine, context.Context) error) *qt.QToolButton {
 		b := qt.NewQToolButton2()
-		b.SetIcon(icon(p))
+		setThemeIcon(b, iconName, fallback)
 		b.SetIconSize(iconSize24)
 		b.SetToolTip(tip)
 		b.SetAutoRaise(true)
 		b.OnClicked(func() { w.command(action) })
 		return b
 	}
-	np.prev = button(qt.QStyle__SP_MediaSkipBackward, "Previous (Ctrl+Left)", (*engine.Engine).Prev)
+	np.prev = button("media-skip-backward", "⏮", "Previous (Ctrl+Left)", (*engine.Engine).Prev)
 	np.play = qt.NewQToolButton2()
-	np.play.SetIcon(np.playIcon)
+	if np.playIcon != nil && !np.playIcon.IsNull() {
+		np.play.SetIcon(np.playIcon)
+	}
 	np.play.SetIconSize(iconSize24)
 	np.play.SetToolTip("Play/Pause (Space)")
 	np.play.SetAutoRaise(true)
 	np.play.OnClicked(w.playPause)
-	np.next = button(qt.QStyle__SP_MediaSkipForward, "Next (Ctrl+Right)", (*engine.Engine).Next)
+	np.next = button("media-skip-forward", "⏭", "Next (Ctrl+Right)", (*engine.Engine).Next)
 
 	np.shuffle = qt.NewQToolButton2()
 	setThemeIcon(np.shuffle, "media-playlist-shuffle", "Shuffle")
@@ -165,8 +163,8 @@ func newNowPlaying(w *Window) *nowPlaying {
 	// button follows a change made elsewhere.
 	np.shuffle.OnClicked(func() { w.setShuffle(np.shuffle.IsChecked()) })
 
-	np.repeatIcon = themeIcon("media-playlist-repeat")
-	np.repeatOneIcon = themeIcon("media-playlist-repeat-song")
+	np.repeatIcon = uiIcon("media-playlist-repeat")
+	np.repeatOneIcon = uiIcon("media-playlist-repeat-song")
 	np.repeat = qt.NewQToolButton2()
 	np.repeat.SetIconSize(iconSize20)
 	np.repeat.SetCheckable(true)
@@ -234,7 +232,10 @@ func newNowPlaying(w *Window) *nowPlaying {
 	np.volTimer.OnTimeout(np.flushVolume)
 
 	np.muteBtn = qt.NewQToolButton2()
-	np.muteBtn.SetIcon(np.volumeIcon)
+	if np.volumeIcon != nil && !np.volumeIcon.IsNull() {
+		np.muteBtn.SetIcon(np.volumeIcon)
+	}
+	np.muteBtn.SetIconSize(iconSize18)
 	np.muteBtn.SetAutoRaise(true)
 	np.muteBtn.SetToolTip("Mute / Unmute")
 	np.muteBtn.OnClicked(np.toggleMute)
@@ -298,6 +299,29 @@ func newNowPlaying(w *Window) *nowPlaying {
 	np.clear()
 	np.setRepeat(false, false)
 	return np
+}
+
+// refreshIcons re-renders and re-applies all bar icons using the current
+// application palette (needed when switching between Dark, Light, and System
+// color schemes on platforms using drawn fallback icons).
+func (np *nowPlaying) refreshIcons() {
+	np.playIcon = uiIcon("media-playback-start")
+	np.pauseIcon = uiIcon("media-playback-pause")
+	np.volumeIcon = uiIcon("audio-volume-high")
+	np.mutedIcon = uiIcon("audio-volume-muted")
+	np.likedIcon = uiIcon("emblem-favorite")
+	np.unlikedIcon = uiIcon("favorite")
+	np.repeatIcon = uiIcon("media-playlist-repeat")
+	np.repeatOneIcon = uiIcon("media-playlist-repeat-song")
+
+	setThemeIcon(np.prev, "media-skip-backward", "⏮")
+	setThemeIcon(np.next, "media-skip-forward", "⏭")
+	setThemeIcon(np.shuffle, "media-playlist-shuffle", "Shuffle")
+	setThemeIcon(np.devices, "audio-speakers", "Devices")
+	np.updatePlayIcon()
+	np.updateVolumeIcon(np.volume.Value())
+	np.setLikedUI(np.trackLiked)
+	np.setRepeat(np.repeatTrack, np.repeatContext)
 }
 
 func (np *nowPlaying) cycleRepeat() {

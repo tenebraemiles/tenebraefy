@@ -40,6 +40,7 @@ type lyricsView struct {
 	title       *qt.QLabel
 	offsetLabel *qt.QLabel
 	offsetBar   *qt.QWidget
+	fontBtn     *qt.QToolButton
 	pages       *qt.QStackedWidget
 	lines       *qt.QListWidget
 	credit      *qt.QLabel
@@ -160,17 +161,17 @@ func newLyricsView(w *Window) *lyricsView {
 	l.offsetBar.SetLayout(offsetLayout.QLayout)
 	l.offsetBar.SetVisible(false)
 
-	fontBtn := qt.NewQToolButton2()
-	setThemeIcon(fontBtn, "preferences-desktop-font", "Font")
-	fontBtn.SetAutoRaise(true)
-	fontBtn.SetToolTip("Customize lyrics font…")
-	fontBtn.OnClicked(l.chooseFont)
+	l.fontBtn = qt.NewQToolButton2()
+	setThemeIcon(l.fontBtn, "preferences-desktop-font", "Font")
+	l.fontBtn.SetAutoRaise(true)
+	l.fontBtn.SetToolTip("Customize lyrics font…")
+	l.fontBtn.OnClicked(l.chooseFont)
 
 	headerRow := qt.NewQHBoxLayout2()
 	headerRow.SetContentsMargins(0, 0, 0, 0)
 	headerRow.AddWidget2(l.title.QWidget, 1)
 	headerRow.AddWidget(l.offsetBar)
-	headerRow.AddWidget(fontBtn.QWidget)
+	headerRow.AddWidget(l.fontBtn.QWidget)
 
 	l.lines = qt.NewQListWidget2()
 	l.lines.SetSelectionMode(qt.QAbstractItemView__NoSelection)
@@ -240,6 +241,33 @@ func newLyricsView(w *Window) *lyricsView {
 	}
 
 	return l
+}
+
+func (l *lyricsView) refreshTheme() {
+	setThemeIcon(l.fontBtn, "preferences-desktop-font", "Font")
+	palette := l.lines.Palette()
+	if l.bright != nil {
+		l.bright.Delete()
+	}
+	if l.dim != nil {
+		l.dim.Delete()
+	}
+	l.bright = qt.NewQBrush3(palette.ColorWithCr(qt.QPalette__Text))
+	l.dim = qt.NewQBrush3(palette.ColorWithCr(qt.QPalette__PlaceholderText))
+
+	if l.lyrics != nil && l.lyrics.Synced {
+		for row := 0; row < l.lines.Count(); row++ {
+			item := l.lines.Item(row)
+			if item == nil {
+				continue
+			}
+			if row == l.current {
+				item.SetForeground(l.bright)
+			} else {
+				item.SetForeground(l.dim)
+			}
+		}
+	}
 }
 
 func (l *lyricsView) defaultLyricsFont() *qt.QFont {

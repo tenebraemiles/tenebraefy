@@ -1,6 +1,8 @@
 package ui
 
 import (
+	"runtime"
+
 	qt "github.com/mappu/miqt/qt6"
 	"github.com/mappu/miqt/qt6/mainthread"
 
@@ -37,22 +39,21 @@ func newTray(w *Window) *tray {
 	t.menu.AddSeparator()
 	t.menu.AddActionWithText("&Quit").OnTriggered(w.quit)
 
-	// Minimizing hides the window while the tray icon is there to bring it
-	// back. The hide is posted rather than done in the event handler, as
-	// hiding a window while its state is still changing confuses some
-	// window managers.
-	w.window.OnChangeEvent(func(super func(*qt.QEvent), event *qt.QEvent) {
-		super(event)
-		if t.enabled && event.Type() == qt.QEvent__WindowStateChange && w.window.IsMinimized() {
-			mainthread.Start(func() {
-				if t.enabled && !w.quitting && w.window.IsMinimized() {
-					t.hideWindow()
-				}
-			})
-		}
-	})
-
 	return t
+}
+
+// handleWindowStateChange hides the window to the tray when minimized.
+// The hide is posted rather than done synchronously in the event handler, as
+// hiding a window while its state is still changing confuses some window
+// managers.
+func (t *tray) handleWindowStateChange() {
+	if t.enabled && t.w.window.IsMinimized() {
+		mainthread.Start(func() {
+			if t.enabled && !t.w.quitting && t.w.window.IsMinimized() {
+				t.hideWindow()
+			}
+		})
+	}
 }
 
 // available reports whether a system tray / StatusNotifierHost is available.
@@ -107,10 +108,14 @@ func (t *tray) hideWindow() {
 	t.w.window.Hide()
 	if !t.told {
 		t.told = true
+		body := "Music keeps playing in the system tray. Click the tray icon to show the window, middle-click to play/pause, or scroll to adjust volume."
+		if runtime.GOOS == "windows" {
+			body = "Music keeps playing in the system tray. Click the tray icon to show the window, middle-click to play/pause, or right-click for playback controls."
+		}
 		kf6.Notify(
 			"notification",
 			"Tenebraefy is still running",
-			"Music keeps playing in the system tray. Click the tray icon to show the window, middle-click to play/pause, or scroll to adjust volume.",
+			body,
 			"tenebraefy",
 			nil,
 		)

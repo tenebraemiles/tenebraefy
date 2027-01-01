@@ -47,7 +47,7 @@ func InitStyle() {
 	if s := qt.QApplication_Style(); s != nil {
 		defaultStyle = s.ObjectName()
 	}
-	if p := qt.QGuiApplication_Palette(); p != nil {
+	if p := qt.QApplication_Palette(nil); p != nil {
 		defaultPalette = qt.NewQPalette7(p)
 	}
 }
@@ -159,6 +159,10 @@ func applyDarkPalette() {
 	setRole(qt.QPalette__Highlight, 61, 174, 233)
 	setRole(qt.QPalette__HighlightedText, 255, 255, 255)
 	setRole(qt.QPalette__Link, 76, 194, 255)
+	disText := qt.QColor_FromRgb2(122, 127, 138)
+	p.SetColor(qt.QPalette__Disabled, qt.QPalette__WindowText, disText)
+	p.SetColor(qt.QPalette__Disabled, qt.QPalette__Text, disText)
+	p.SetColor(qt.QPalette__Disabled, qt.QPalette__ButtonText, disText)
 	qt.QApplication_SetPalette(p)
 }
 
@@ -186,6 +190,10 @@ func applyLightPalette() {
 	setRole(qt.QPalette__Highlight, 0, 103, 192)
 	setRole(qt.QPalette__HighlightedText, 255, 255, 255)
 	setRole(qt.QPalette__Link, 0, 103, 192)
+	disText := qt.QColor_FromRgb2(148, 152, 160)
+	p.SetColor(qt.QPalette__Disabled, qt.QPalette__WindowText, disText)
+	p.SetColor(qt.QPalette__Disabled, qt.QPalette__Text, disText)
+	p.SetColor(qt.QPalette__Disabled, qt.QPalette__ButtonText, disText)
 	qt.QApplication_SetPalette(p)
 }
 

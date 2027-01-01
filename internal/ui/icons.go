@@ -6,36 +6,140 @@ import (
 	qt "github.com/mappu/miqt/qt6"
 )
 
+type fallbackIconCacheKey struct {
+	fg  uint32
+	sel uint32
+}
+
 var (
-	fallbackIconColor uint32
-	fallbackIcons     map[string]*qt.QIcon
+	fallbackIconKey        fallbackIconCacheKey
+	fallbackIcons          map[string]*qt.QIcon
+	fallbackHighlightIcons map[string]*qt.QIcon
 )
 
+// iconPaletteColors resolves high-contrast foreground colors from the active
+// QApplication widget palette for normal, disabled, and selected/highlighted
+// icon states.
+func iconPaletteColors() (fg, disFg, selFg *qt.QColor) {
+	pal := qt.QApplication_Palette(nil)
+	if pal == nil {
+		pal = qt.QGuiApplication_Palette()
+	}
+
+	bg := pal.ColorWithCr(qt.QPalette__Window)
+	dark := bg.Lightness() < 128
+
+	fg = pal.ColorWithCr(qt.QPalette__ButtonText)
+	if dark && fg.Lightness() < 140 {
+		fg = qt.QColor_FromRgb2(240, 242, 245)
+	} else if !dark && fg.Lightness() > 140 {
+		fg = qt.QColor_FromRgb2(28, 28, 30)
+	}
+
+	disFg = qt.QColor_FromRgb3(fg.Red(), fg.Green(), fg.Blue(), 96)
+
+	hl := pal.ColorWithCr(qt.QPalette__Highlight)
+	selFg = pal.ColorWithCr(qt.QPalette__HighlightedText)
+	if hl.Lightness() < 150 && selFg.Lightness() < 180 {
+		selFg = qt.QColor_FromRgb2(255, 255, 255)
+	} else if hl.Lightness() >= 150 && selFg.Lightness() > 120 {
+		selFg = qt.QColor_FromRgb2(20, 20, 22)
+	}
+
+	return fg, disFg, selFg
+}
+
+func ensureFallbackIconCache(fg, selFg *qt.QColor) {
+	key := fallbackIconCacheKey{
+		fg:  uint32(fg.Rgba()),
+		sel: uint32(selFg.Rgba()),
+	}
+	if fallbackIcons == nil || fallbackIconKey != key {
+		fallbackIconKey = key
+		fallbackIcons = make(map[string]*qt.QIcon, 24)
+		fallbackHighlightIcons = make(map[string]*qt.QIcon, 4)
+	}
+}
+
 // uiIcon returns the native desktop theme icon when available (e.g., Breeze on
-// KDE Plasma / Linux), and falls back to a cached, crisp HiDPI vector icon
-// drawn with QPainter on platforms without a Freedesktop icon theme (such as
-// Windows 11). Must be called on the Qt main thread.
+// KDE Plasma / Linux), and falls back to a cached, crisp HiDPI multi-state
+// vector icon drawn with QPainter on platforms without a Freedesktop icon
+// theme (such as Windows 11). Must be called on the Qt main thread.
 func uiIcon(name string) *qt.QIcon {
 	if ic := qt.QIcon_FromTheme(name); ic != nil && !ic.IsNull() {
 		return ic
 	}
-	fg := qt.QGuiApplication_Palette().ColorWithCr(qt.QPalette__WindowText)
-	rgba := uint32(fg.Rgba())
-	if fallbackIcons == nil || fallbackIconColor != rgba {
-		fallbackIconColor = rgba
-		fallbackIcons = make(map[string]*qt.QIcon, 16)
-	}
+	fg, disFg, selFg := iconPaletteColors()
+	ensureFallbackIconCache(fg, selFg)
 	if cached, ok := fallbackIcons[name]; ok {
 		return cached
 	}
-	ic := drawFallbackIcon(name, fg)
+	ic := buildFallbackIcon(name, fg, disFg, selFg, false)
 	if ic != nil {
 		fallbackIcons[name] = ic
 	}
 	return ic
 }
 
-func drawFallbackIcon(name string, fg *qt.QColor) *qt.QIcon {
+// uiHighlightCheckedIcon behaves like uiIcon, except when checked (QIcon::On)
+// its fallback pixmap uses the palette's HighlightedText color — suited for
+// buttons styled with `background: palette(highlight)` when checked.
+func uiHighlightCheckedIcon(name string) *qt.QIcon {
+	if ic := qt.QIcon_FromTheme(name); ic != nil && !ic.IsNull() {
+		return ic
+	}
+	fg, disFg, selFg := iconPaletteColors()
+	ensureFallbackIconCache(fg, selFg)
+	if cached, ok := fallbackHighlightIcons[name]; ok {
+		return cached
+	}
+	ic := buildFallbackIcon(name, fg, disFg, selFg, true)
+	if ic != nil {
+		fallbackHighlightIcons[name] = ic
+	}
+	return ic
+}
+
+func buildFallbackIcon(name string, fg, disFg, selFg *qt.QColor, highlightWhenChecked bool) *qt.QIcon {
+	normalPix := renderFallbackPixmap(name, fg, false)
+	if normalPix == nil {
+		return nil
+	}
+	defer normalPix.Delete()
+
+	disabledPix := renderFallbackPixmap(name, disFg, true)
+	if disabledPix != nil {
+		defer disabledPix.Delete()
+	}
+	selectedPix := renderFallbackPixmap(name, selFg, false)
+	if selectedPix != nil {
+		defer selectedPix.Delete()
+	}
+
+	ic := qt.NewQIcon()
+	if highlightWhenChecked {
+		ic.AddPixmap3(normalPix, qt.QIcon__Normal, qt.QIcon__Off)
+		ic.AddPixmap3(normalPix, qt.QIcon__Active, qt.QIcon__Off)
+		if selectedPix != nil {
+			ic.AddPixmap3(selectedPix, qt.QIcon__Normal, qt.QIcon__On)
+			ic.AddPixmap3(selectedPix, qt.QIcon__Active, qt.QIcon__On)
+			ic.AddPixmap2(selectedPix, qt.QIcon__Selected)
+		}
+	} else {
+		ic.AddPixmap2(normalPix, qt.QIcon__Normal)
+		ic.AddPixmap2(normalPix, qt.QIcon__Active)
+		if selectedPix != nil {
+			ic.AddPixmap2(selectedPix, qt.QIcon__Selected)
+		}
+	}
+	if disabledPix != nil {
+		ic.AddPixmap2(disabledPix, qt.QIcon__Disabled)
+	}
+	ic.GoGC()
+	return ic
+}
+
+func renderFallbackPixmap(name string, fg *qt.QColor, disabled bool) *qt.QPixmap {
 	const logical = 24
 	const dpr = 2.0
 	const px = int(logical * dpr)
@@ -50,17 +154,117 @@ func drawFallbackIcon(name string, fg *qt.QColor) *qt.QIcon {
 	p.Scale(dpr, dpr)
 
 	pen := qt.NewQPen3(fg)
-	pen.SetWidthF(1.8)
+	pen.SetWidthF(1.75)
 	pen.SetCapStyle(qt.RoundCap)
 	pen.SetJoinStyle(qt.RoundJoin)
 	p.SetPenWithPen(pen)
 	defer pen.Delete()
+
+	fillBrush := qt.NewQBrush3(fg)
+	defer fillBrush.Delete()
 
 	path := qt.NewQPainterPath()
 	defer path.Delete()
 
 	drawn := true
 	switch name {
+	case "media-playback-start":
+		path.MoveTo2(6.5, 4.5)
+		path.LineTo2(19.5, 12)
+		path.LineTo2(6.5, 19.5)
+		path.CloseSubpath()
+		pen.SetWidthF(1.4)
+		p.SetPenWithPen(pen)
+		p.SetBrush(fillBrush)
+		p.DrawPath(path)
+
+	case "media-playback-pause":
+		path.AddRoundedRect2(5.5, 4.5, 4.5, 15, 1.3, 1.3)
+		path.AddRoundedRect2(14, 4.5, 4.5, 15, 1.3, 1.3)
+		p.FillPath(path, fillBrush)
+
+	case "media-skip-backward":
+		bar := qt.NewQPainterPath()
+		bar.AddRoundedRect2(4.5, 5, 2.4, 14, 1.0, 1.0)
+		p.FillPath(bar, fillBrush)
+		bar.Delete()
+
+		path.MoveTo2(19, 5.5)
+		path.LineTo2(9.2, 12)
+		path.LineTo2(19, 18.5)
+		path.CloseSubpath()
+		pen.SetWidthF(1.3)
+		p.SetPenWithPen(pen)
+		p.SetBrush(fillBrush)
+		p.DrawPath(path)
+
+	case "media-skip-forward":
+		path.MoveTo2(5, 5.5)
+		path.LineTo2(14.8, 12)
+		path.LineTo2(5, 18.5)
+		path.CloseSubpath()
+		pen.SetWidthF(1.3)
+		p.SetPenWithPen(pen)
+		p.SetBrush(fillBrush)
+		p.DrawPath(path)
+
+		bar := qt.NewQPainterPath()
+		bar.AddRoundedRect2(17.1, 5, 2.4, 14, 1.0, 1.0)
+		p.FillPath(bar, fillBrush)
+		bar.Delete()
+
+	case "audio-volume-high":
+		path.MoveTo2(3.5, 9.5)
+		path.LineTo2(7.5, 9.5)
+		path.LineTo2(12.2, 5.5)
+		path.LineTo2(12.2, 18.5)
+		path.LineTo2(7.5, 14.5)
+		path.LineTo2(3.5, 14.5)
+		path.CloseSubpath()
+		pen.SetWidthF(1.2)
+		p.SetPenWithPen(pen)
+		p.SetBrush(fillBrush)
+		p.DrawPath(path)
+
+		waves := qt.NewQPainterPath()
+		waves.ArcMoveTo2(10.5, 8.2, 6, 7.6, -42)
+		waves.ArcTo2(10.5, 8.2, 6, 7.6, -42, 84)
+		waves.ArcMoveTo2(12.5, 5.2, 8, 13.6, -45)
+		waves.ArcTo2(12.5, 5.2, 8, 13.6, -45, 90)
+		pen.SetWidthF(1.75)
+		p.SetPenWithPen(pen)
+		noBrush := qt.NewQBrush2(qt.NoBrush)
+		p.SetBrush(noBrush)
+		p.DrawPath(waves)
+		noBrush.Delete()
+		waves.Delete()
+
+	case "audio-volume-muted":
+		path.MoveTo2(3.5, 9.5)
+		path.LineTo2(7.5, 9.5)
+		path.LineTo2(12.2, 5.5)
+		path.LineTo2(12.2, 18.5)
+		path.LineTo2(7.5, 14.5)
+		path.LineTo2(3.5, 14.5)
+		path.CloseSubpath()
+		pen.SetWidthF(1.2)
+		p.SetPenWithPen(pen)
+		p.SetBrush(fillBrush)
+		p.DrawPath(path)
+
+		cross := qt.NewQPainterPath()
+		cross.MoveTo2(15.5, 9.2)
+		cross.LineTo2(20.5, 14.8)
+		cross.MoveTo2(20.5, 9.2)
+		cross.LineTo2(15.5, 14.8)
+		pen.SetWidthF(1.85)
+		p.SetPenWithPen(pen)
+		noBrush := qt.NewQBrush2(qt.NoBrush)
+		p.SetBrush(noBrush)
+		p.DrawPath(cross)
+		noBrush.Delete()
+		cross.Delete()
+
 	case "go-home":
 		path.MoveTo2(3.5, 11.5)
 		path.LineTo2(12, 4)
@@ -77,7 +281,11 @@ func drawFallbackIcon(name string, fg *qt.QColor) *qt.QIcon {
 
 	case "emblem-favorite":
 		buildStarPath(path, 12, 12, 8.5, 3.8)
-		gold := qt.QColor_FromRgb2(245, 194, 46)
+		alpha := 255
+		if disabled {
+			alpha = 110
+		}
+		gold := qt.QColor_FromRgb3(245, 194, 46, alpha)
 		goldPen := qt.NewQPen3(gold)
 		goldPen.SetWidthF(1.2)
 		goldPen.SetJoinStyle(qt.RoundJoin)
@@ -154,6 +362,15 @@ func drawFallbackIcon(name string, fg *qt.QColor) *qt.QIcon {
 		path.AddEllipse2(9.5, 9.5, 5, 5)
 		p.DrawPath(path)
 
+	case "media-album-cover":
+		path.AddRoundedRect2(3.5, 3.5, 17, 17, 2.4, 2.4)
+		path.AddEllipse2(7.5, 7.5, 9, 9)
+		p.DrawPath(path)
+		dot := qt.NewQPainterPath()
+		dot.AddEllipse2(10.7, 10.7, 2.6, 2.6)
+		p.FillPath(dot, fillBrush)
+		dot.Delete()
+
 	case "view-media-artist", "user-identity":
 		path.AddEllipse2(8.5, 4, 7, 7)
 		path.ArcMoveTo2(4.5, 13, 15, 12, 0)
@@ -161,13 +378,17 @@ func drawFallbackIcon(name string, fg *qt.QColor) *qt.QIcon {
 		p.DrawPath(path)
 
 	case "view-media-lyrics":
-		path.MoveTo2(10, 17)
+		path.MoveTo2(10, 16.8)
 		path.LineTo2(10, 6)
 		path.LineTo2(18.5, 4.5)
-		path.LineTo2(18.5, 15)
-		path.AddEllipse2(6, 15, 4.2, 3.6)
-		path.AddEllipse2(14.5, 13.2, 4.2, 3.6)
+		path.LineTo2(18.5, 14.8)
 		p.DrawPath(path)
+
+		heads := qt.NewQPainterPath()
+		heads.AddEllipse2(5.6, 15, 4.8, 3.8)
+		heads.AddEllipse2(14.1, 13.2, 4.8, 3.8)
+		p.FillPath(heads, fillBrush)
+		heads.Delete()
 
 	case "view-list-details":
 		for _, y := range []float64{6.5, 12, 17.5} {
@@ -219,9 +440,7 @@ func drawFallbackIcon(name string, fg *qt.QColor) *qt.QIcon {
 
 	pix := qt.QPixmap_FromImage(img)
 	pix.SetDevicePixelRatio(dpr)
-	ic := qt.NewQIcon2(pix)
-	ic.GoGC()
-	return ic
+	return pix
 }
 
 func buildStarPath(path *qt.QPainterPath, cx, cy, outerR, innerR float64) {

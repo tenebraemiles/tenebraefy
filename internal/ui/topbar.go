@@ -40,9 +40,7 @@ func newTopBar() *topBar {
 		"QToolButton::menu-indicator { image: none; width: 0; }")
 
 	t.home = qt.NewQToolButton2()
-	if ic := uiIcon("go-home"); ic != nil && !ic.IsNull() {
-		t.home.SetIcon(ic)
-	}
+	t.refreshIcons()
 	homeIconSize := qt.NewQSize2(20, 20)
 	t.home.SetIconSize(homeIconSize)
 	homeIconSize.Delete()
@@ -84,6 +82,12 @@ func newTopBar() *topBar {
 
 	t.setProfile("", nil)
 	return t
+}
+
+func (t *topBar) refreshIcons() {
+	if ic := uiHighlightCheckedIcon("go-home"); ic != nil && !ic.IsNull() {
+		t.home.SetIcon(ic)
+	}
 }
 
 // setProfile shows the logged-in user: their picture, or without one the

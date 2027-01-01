@@ -172,11 +172,12 @@ func formatCount(n int) string {
 // --- Home View ---
 
 type homeView struct {
-	w      *Window
-	widget *qt.QWidget
-	tabs   *qt.QTabWidget
-	status *qt.QLabel
-	toggle *viewModeToggle
+	w          *Window
+	widget     *qt.QWidget
+	tabs       *qt.QTabWidget
+	status     *qt.QLabel
+	toggle     *viewModeToggle
+	refreshBtn *qt.QToolButton
 
 	recentView    *dualView
 	topTracksView *dualView
@@ -197,11 +198,11 @@ func newHomeView(w *Window) *homeView {
 
 	h.toggle = newViewModeToggle(w)
 
-	refreshBtn := qt.NewQToolButton2()
-	setThemeIcon(refreshBtn, "view-refresh", "Refresh")
-	refreshBtn.SetToolTip("Refresh Home")
-	refreshBtn.SetAutoRaise(true)
-	refreshBtn.OnClicked(func() { w.loadHome() })
+	h.refreshBtn = qt.NewQToolButton2()
+	setThemeIcon(h.refreshBtn, "view-refresh", "Refresh")
+	h.refreshBtn.SetToolTip("Refresh Home")
+	h.refreshBtn.SetAutoRaise(true)
+	h.refreshBtn.OnClicked(func() { w.loadHome() })
 
 	headerRow := qt.NewQHBoxLayout2()
 	headerRow.SetContentsMargins(0, 0, 0, 0)
@@ -210,7 +211,7 @@ func newHomeView(w *Window) *homeView {
 	headerRow.AddWidget2(h.status.QWidget, 1)
 	headerRow.AddWidget(h.toggle.widget)
 	headerRow.AddSpacing(4)
-	headerRow.AddWidget(refreshBtn.QWidget)
+	headerRow.AddWidget(h.refreshBtn.QWidget)
 
 	recentTable := qt.NewQTableWidget2()
 	configureTrackTable(recentTable)
@@ -527,7 +528,9 @@ func newAlbumView(w *Window) *albumView {
 	a.meta.SetStyleSheet("color: palette(placeholder-text);")
 
 	a.playBtn = qt.NewQToolButton2()
-	a.playBtn.SetIcon(qt.QApplication_Style().StandardIcon(qt.QStyle__SP_MediaPlay, nil, nil))
+	if ic := uiIcon("media-playback-start"); ic != nil && !ic.IsNull() {
+		a.playBtn.SetIcon(ic)
+	}
 	a.playBtn.SetText("Play")
 	a.playBtn.SetToolButtonStyle(qt.ToolButtonTextBesideIcon)
 	a.playBtn.OnClicked(func() {
@@ -739,7 +742,9 @@ func newArtistView(w *Window) *artistView {
 	a.meta.SetWordWrap(true)
 
 	a.playBtn = qt.NewQToolButton2()
-	a.playBtn.SetIcon(qt.QApplication_Style().StandardIcon(qt.QStyle__SP_MediaPlay, nil, nil))
+	if ic := uiIcon("media-playback-start"); ic != nil && !ic.IsNull() {
+		a.playBtn.SetIcon(ic)
+	}
 	a.playBtn.SetText("Play")
 	a.playBtn.SetToolButtonStyle(qt.ToolButtonTextBesideIcon)
 	a.playBtn.OnClicked(func() {
@@ -989,6 +994,36 @@ func newSavedAlbumsView(w *Window) *savedAlbumsView {
 func (v *savedAlbumsView) setGridMode(grid bool) {
 	v.toggle.sync(grid)
 	v.view.setGridMode(grid)
+}
+
+func (v *savedAlbumsView) refreshIcons() {
+	v.toggle.refreshIcons()
+}
+
+func (h *homeView) refreshIcons() {
+	h.toggle.refreshIcons()
+	setThemeIcon(h.refreshBtn, "view-refresh", "Refresh")
+}
+
+func (s *searchView) refreshIcons() {
+	s.toggle.refreshIcons()
+}
+
+func (a *albumView) refreshIcons() {
+	if ic := uiIcon("media-playback-start"); ic != nil && !ic.IsNull() {
+		a.playBtn.SetIcon(ic)
+	}
+}
+
+func (a *artistView) refreshIcons() {
+	if ic := uiIcon("media-playback-start"); ic != nil && !ic.IsNull() {
+		a.playBtn.SetIcon(ic)
+	}
+	a.toggle.refreshIcons()
+}
+
+func (v *followedArtistsView) refreshIcons() {
+	v.toggle.refreshIcons()
 }
 
 func (v *savedAlbumsView) setLoading() {

@@ -399,6 +399,11 @@ func (t *viewModeToggle) sync(grid bool) {
 	t.gridBtn.SetChecked(grid)
 }
 
+func (t *viewModeToggle) refreshIcons() {
+	setThemeIcon(t.listBtn, "view-list-details", "List")
+	setThemeIcon(t.gridBtn, "view-list-icons", "Grid")
+}
+
 // dualView pairs a table (List mode) with a cardGrid (Graphical mode) inside a
 // QStackedWidget so any tab can switch between List and Grid instantly.
 type dualView struct {

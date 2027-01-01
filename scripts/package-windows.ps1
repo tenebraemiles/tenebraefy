@@ -20,7 +20,7 @@ param(
 $ErrorActionPreference = "Stop"
 
 if ([string]::IsNullOrWhiteSpace($Version)) {
-    $Version = "0.2.2"
+    $Version = "0.2.3"
 }
 
 $RepoRoot = Resolve-Path (Join-Path $PSScriptRoot "..")

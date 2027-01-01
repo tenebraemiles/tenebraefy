@@ -102,12 +102,13 @@ type Window struct {
 	trackNotifications bool
 	browseGrid         bool
 
-	window   *qt.QMainWindow
-	sidebar  *qt.QListWidget
-	search   *qt.QLineEdit
-	banner   *kf6.MessageWidget
-	heading  *qt.QLabel
-	playView *qt.QToolButton
+	window         *qt.QMainWindow
+	sidebar        *qt.QListWidget
+	newPlaylistBtn *qt.QToolButton
+	search         *qt.QLineEdit
+	banner         *kf6.MessageWidget
+	heading        *qt.QLabel
+	playView       *qt.QToolButton
 	filter   *qt.QLineEdit
 	tracks   *qt.QTableWidget
 	// listing switches between tracks, empty message, browse pages, cover view, and lyrics.
@@ -135,12 +136,15 @@ type Window struct {
 	saveStateTimer   *qt.QTimer
 	periodicSave     *qt.QTimer
 
-	lyrics       *lyricsView
-	coverView    *coverView
-	songsAction  *qt.QAction
-	coverAction  *qt.QAction
-	lyricsAction *qt.QAction
-	login        *qt.QDialog
+	lyrics            *lyricsView
+	coverView         *coverView
+	toggleQueueAction *qt.QAction
+	songsAction       *qt.QAction
+	coverAction       *qt.QAction
+	lyricsAction      *qt.QAction
+	login             *qt.QDialog
+
+	themeRefreshPending bool
 
 	entries       []sidebarEntry
 	userPlaylists []model.Playlist
@@ -223,13 +227,13 @@ func NewWindow(opts Options) *Window {
 	sidebarHeader.SetContentsMargins(6, 4, 6, 2)
 	libLabel := qt.NewQLabel3("Library")
 	libLabel.SetStyleSheet("font-weight: bold;")
-	newPlaylistBtn := qt.NewQToolButton2()
-	setThemeIcon(newPlaylistBtn, "list-add", "+")
-	newPlaylistBtn.SetToolTip("Create new playlist")
-	newPlaylistBtn.SetAutoRaise(true)
-	newPlaylistBtn.OnClicked(w.createPlaylist)
+	w.newPlaylistBtn = qt.NewQToolButton2()
+	setThemeIcon(w.newPlaylistBtn, "list-add", "+")
+	w.newPlaylistBtn.SetToolTip("Create new playlist")
+	w.newPlaylistBtn.SetAutoRaise(true)
+	w.newPlaylistBtn.OnClicked(w.createPlaylist)
 	sidebarHeader.AddWidget2(libLabel.QWidget, 1)
-	sidebarHeader.AddWidget(newPlaylistBtn.QWidget)
+	sidebarHeader.AddWidget(w.newPlaylistBtn.QWidget)
 
 	w.sidebar = qt.NewQListWidget2()
 	w.sidebar.SetContextMenuPolicy(qt.CustomContextMenu)
@@ -308,7 +312,9 @@ func NewWindow(opts Options) *Window {
 	w.banner = kf6.NewMessageWidget(right, rightLayout.QBoxLayout, -1)
 
 	w.playView = qt.NewQToolButton2()
-	w.playView.SetIcon(qt.QApplication_Style().StandardIcon(qt.QStyle__SP_MediaPlay, nil, nil))
+	if ic := uiIcon("media-playback-start"); ic != nil && !ic.IsNull() {
+		w.playView.SetIcon(ic)
+	}
 	playIconSize := qt.NewQSize2(24, 24)
 	w.playView.SetIconSize(playIconSize)
 	playIconSize.Delete()
@@ -410,12 +416,12 @@ func NewWindow(opts Options) *Window {
 
 	w.queue = newQueuePanel(w)
 	w.window.AddDockWidget(qt.RightDockWidgetArea, w.queue.dock)
-	toggleQueue := add(w.queue.dock.ToggleViewAction())
+	w.toggleQueueAction = add(w.queue.dock.ToggleViewAction())
 	if icon := uiIcon("view-media-playlist"); icon != nil && !icon.IsNull() {
-		toggleQueue.SetIcon(icon)
+		w.toggleQueueAction.SetIcon(icon)
 	}
-	toggleQueue.SetToolTip("Show or hide the tracks playing next")
-	w.np.queue.SetDefaultAction(toggleQueue)
+	w.toggleQueueAction.SetToolTip("Show or hide the tracks playing next")
+	w.np.queue.SetDefaultAction(w.toggleQueueAction)
 
 	menu.AddSeparator()
 
@@ -535,6 +541,25 @@ func NewWindow(opts Options) *Window {
 
 	qt.QGuiApplication_SetQuitOnLastWindowClosed(false)
 
+	w.window.OnChangeEvent(func(super func(*qt.QEvent), event *qt.QEvent) {
+		super(event)
+		switch event.Type() {
+		case qt.QEvent__WindowStateChange:
+			w.tray.handleWindowStateChange()
+		case qt.QEvent__ApplicationPaletteChange, qt.QEvent__PaletteChange,
+			qt.QEvent__StyleChange, qt.QEvent__ThemeChange:
+			if !w.themeRefreshPending && !w.quitting {
+				w.themeRefreshPending = true
+				mainthread.Start(func() {
+					w.themeRefreshPending = false
+					if !w.quitting {
+						w.refreshTheme()
+					}
+				})
+			}
+		}
+	})
+
 	w.window.OnCloseEvent(func(super func(*qt.QCloseEvent), event *qt.QCloseEvent) {
 		if w.tray.enabled && !w.quitting {
 			event.Ignore()
@@ -558,6 +583,62 @@ func (w *Window) Activate() {
 			w.tray.restore()
 		}
 	})
+}
+
+// refreshTheme re-renders drawn fallback icons and theme-dependent brushes
+// after a color scheme, palette, or style change (e.g., Dark/Light toggle on
+// Windows 11).
+func (w *Window) refreshTheme() {
+	setThemeIcon(w.newPlaylistBtn, "list-add", "+")
+	if ic := uiIcon("media-playback-start"); ic != nil && !ic.IsNull() {
+		w.playView.SetIcon(ic)
+	}
+	if ic := uiIcon("view-media-playlist"); ic != nil && !ic.IsNull() {
+		w.toggleQueueAction.SetIcon(ic)
+	}
+	if ic := uiIcon("view-list-details"); ic != nil && !ic.IsNull() {
+		w.songsAction.SetIcon(ic)
+	}
+	if ic := uiIcon("media-album-cover"); ic != nil && !ic.IsNull() {
+		w.coverAction.SetIcon(ic)
+	}
+	if ic := uiIcon("view-media-lyrics"); ic != nil && !ic.IsNull() {
+		w.lyricsAction.SetIcon(ic)
+	}
+	w.top.refreshIcons()
+	w.np.refreshIcons()
+	w.refreshSidebarIcons()
+	w.homePage.refreshIcons()
+	w.searchPage.refreshIcons()
+	w.albumPage.refreshIcons()
+	w.artistPage.refreshIcons()
+	w.savedAlbumsPage.refreshIcons()
+	w.followedArtistsPage.refreshIcons()
+	w.lyrics.refreshTheme()
+	w.queue.refreshTheme()
+}
+
+func (w *Window) refreshSidebarIcons() {
+	for i, entry := range w.entries {
+		item := w.sidebar.Item(i)
+		if item == nil {
+			continue
+		}
+		var name string
+		switch entry.kind {
+		case sidebarLiked:
+			name = "emblem-favorite"
+		case sidebarAlbums:
+			name = "media-optical"
+		case sidebarArtists:
+			name = "view-media-artist"
+		case sidebarPlaylist:
+			name = "view-media-playlist"
+		}
+		if ic := uiIcon(name); ic != nil && !ic.IsNull() {
+			item.SetIcon(ic)
+		}
+	}
 }
 
 func (w *Window) shutdown() {

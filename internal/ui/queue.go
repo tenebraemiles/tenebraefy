@@ -49,9 +49,11 @@ type queuePanel struct {
 	// Upcoming tracks area ("Next in queue" + "Next from <context>").
 	upcomingPage  *qt.QWidget
 	queuedSection *qt.QWidget
+	queuedBanner  *qt.QFrame
 	queuedHeading *qt.QLabel
 	queuedTree    *qt.QTreeWidget
 	nextSection   *qt.QWidget
+	nextBanner    *qt.QFrame
 	nextHeading   *qt.QLabel
 	shuffleBadge  *qt.QLabel
 	tree          *qt.QTreeWidget
@@ -125,15 +127,6 @@ func newQueuePanel(w *Window) *queuePanel {
 	nowCardLayout.AddLayout(nowTrackRow.QLayout)
 	q.nowCard.SetLayout(nowCardLayout.QLayout)
 
-	// Choose distinct, high-contrast section accents adapted to the active theme.
-	darkTheme := q.nowCard.Palette().ColorWithCr(qt.QPalette__Window).Lightness() < 128
-	queuedAccent := "#b87a00"
-	nextAccent := "#1e874b"
-	if darkTheme {
-		queuedAccent = "#f0b429"
-		nextAccent = "#2ecc71"
-	}
-
 	configureQueueTree := func(t *qt.QTreeWidget, tracks *map[int]model.Track) {
 		t.SetColumnCount(3)
 		t.SetHeaderLabels([]string{"Title", "Artist", "Duration"})
@@ -168,20 +161,13 @@ func newQueuePanel(w *Window) *queuePanel {
 	}
 
 	// --- "Next in queue" section (visible only when user has queued tracks) ---
-	queuedBanner := qt.NewQFrame2()
-	queuedBanner.SetStyleSheet(fmt.Sprintf(
-		"QFrame { background: palette(alternate-base); border: none; border-left: 3px solid %s; border-radius: 4px; } "+
-			"QLabel { background: transparent; border: none; }",
-		queuedAccent))
+	q.queuedBanner = qt.NewQFrame2()
 	q.queuedHeading = qt.NewQLabel3("NEXT IN QUEUE")
-	q.queuedHeading.SetStyleSheet(fmt.Sprintf(
-		"font-size: 8pt; font-weight: bold; color: %s; letter-spacing: 0.6px;",
-		queuedAccent))
 	q.queuedHeading.SetSizePolicy2(qt.QSizePolicy__Ignored, qt.QSizePolicy__Preferred)
 	qbLayout := qt.NewQHBoxLayout2()
 	qbLayout.SetContentsMargins(8, 5, 8, 5)
 	qbLayout.AddWidget2(q.queuedHeading.QWidget, 1)
-	queuedBanner.SetLayout(qbLayout.QLayout)
+	q.queuedBanner.SetLayout(qbLayout.QLayout)
 
 	q.queuedTree = qt.NewQTreeWidget2()
 	configureQueueTree(q.queuedTree, &q.queuedTracks)
@@ -191,21 +177,14 @@ func newQueuePanel(w *Window) *queuePanel {
 	qsLayout := qt.NewQVBoxLayout2()
 	qsLayout.SetContentsMargins(0, 0, 0, 4)
 	qsLayout.SetSpacing(4)
-	qsLayout.AddWidget(queuedBanner.QWidget)
+	qsLayout.AddWidget(q.queuedBanner.QWidget)
 	qsLayout.AddWidget(q.queuedTree.QWidget)
 	q.queuedSection.SetLayout(qsLayout.QLayout)
 	q.queuedSection.SetVisible(false)
 
 	// --- "Next from <context>" section (colored banner ABOVE Title/Artist/Duration) ---
-	nextBanner := qt.NewQFrame2()
-	nextBanner.SetStyleSheet(fmt.Sprintf(
-		"QFrame { background: palette(alternate-base); border: none; border-left: 3px solid %s; border-radius: 4px; } "+
-			"QLabel { background: transparent; border: none; }",
-		nextAccent))
+	q.nextBanner = qt.NewQFrame2()
 	q.nextHeading = qt.NewQLabel3("NEXT UP")
-	q.nextHeading.SetStyleSheet(fmt.Sprintf(
-		"font-size: 8pt; font-weight: bold; color: %s; letter-spacing: 0.6px;",
-		nextAccent))
 	q.nextHeading.SetSizePolicy2(qt.QSizePolicy__Ignored, qt.QSizePolicy__Preferred)
 
 	q.shuffleBadge = qt.NewQLabel3("SHUFFLED")
@@ -217,7 +196,7 @@ func newQueuePanel(w *Window) *queuePanel {
 	nbLayout.SetSpacing(6)
 	nbLayout.AddWidget2(q.nextHeading.QWidget, 1)
 	nbLayout.AddWidget(q.shuffleBadge.QWidget)
-	nextBanner.SetLayout(nbLayout.QLayout)
+	q.nextBanner.SetLayout(nbLayout.QLayout)
 
 	q.tree = qt.NewQTreeWidget2()
 	configureQueueTree(q.tree, &q.nextTracks)
@@ -241,7 +220,7 @@ func newQueuePanel(w *Window) *queuePanel {
 	nsLayout := qt.NewQVBoxLayout2()
 	nsLayout.SetContentsMargins(0, 0, 0, 0)
 	nsLayout.SetSpacing(4)
-	nsLayout.AddWidget(nextBanner.QWidget)
+	nsLayout.AddWidget(q.nextBanner.QWidget)
 	nsLayout.AddWidget2(q.tree.QWidget, 1)
 	q.nextSection.SetLayout(nsLayout.QLayout)
 
@@ -294,8 +273,58 @@ func newQueuePanel(w *Window) *queuePanel {
 	q.timer.SetSingleShot(true)
 	q.timer.OnTimeout(q.fetch)
 
+	q.applyThemeColors()
 	q.showEmpty()
 	return q
+}
+
+func (q *queuePanel) applyThemeColors() {
+	pal := qt.QApplication_Palette(nil)
+	if pal == nil {
+		pal = q.nowCard.Palette()
+	}
+	darkTheme := pal.ColorWithCr(qt.QPalette__Window).Lightness() < 128
+	queuedAccent := "#b87a00"
+	nextAccent := "#1e874b"
+	if darkTheme {
+		queuedAccent = "#f0b429"
+		nextAccent = "#2ecc71"
+	}
+	q.queuedBanner.SetStyleSheet(fmt.Sprintf(
+		"QFrame { background: palette(alternate-base); border: none; border-left: 3px solid %s; border-radius: 4px; } "+
+			"QLabel { background: transparent; border: none; }",
+		queuedAccent))
+	q.queuedHeading.SetStyleSheet(fmt.Sprintf(
+		"font-size: 8pt; font-weight: bold; color: %s; letter-spacing: 0.6px;",
+		queuedAccent))
+	q.nextBanner.SetStyleSheet(fmt.Sprintf(
+		"QFrame { background: palette(alternate-base); border: none; border-left: 3px solid %s; border-radius: 4px; } "+
+			"QLabel { background: transparent; border: none; }",
+		nextAccent))
+	q.nextHeading.SetStyleSheet(fmt.Sprintf(
+		"font-size: 8pt; font-weight: bold; color: %s; letter-spacing: 0.6px;",
+		nextAccent))
+}
+
+func (q *queuePanel) refreshTheme() {
+	q.applyThemeColors()
+	pal := q.tree.Palette()
+	mutedBrush := qt.NewQBrush3(pal.ColorWithCr(qt.QPalette__PlaceholderText))
+	defer mutedBrush.Delete()
+	for _, tree := range []*qt.QTreeWidget{q.queuedTree, q.tree} {
+		count := tree.TopLevelItemCount()
+		for i := 0; i < count; i++ {
+			item := tree.TopLevelItem(i)
+			if item == nil {
+				continue
+			}
+			if q.last != nil && !q.last.Complete && tree == q.tree && i == count-1 {
+				item.SetForeground(queueColTitle, mutedBrush)
+			}
+			item.SetForeground(queueColArtist, mutedBrush)
+			item.SetForeground(queueColDuration, mutedBrush)
+		}
+	}
 }
 
 func (q *queuePanel) showEmpty() {

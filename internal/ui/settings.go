@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"runtime"
 	"strings"
 	"time"
 
@@ -160,15 +161,36 @@ func (w *Window) showSettings() {
 	lyricsLayout.AddLayout(lyricsFontRow.QLayout)
 	lyricsGroup.SetLayout(lyricsLayout.QLayout)
 
-	// --- Desktop (KDE) ---
-	windowGroup := qt.NewQGroupBox3("Desktop & KDE integration")
-	toTray := qt.NewQCheckBox3("Keep playing in the KDE system tray when the window is closed or minimized")
-	toTray.SetChecked(prefs.MinimizeToTray)
-	toTray.SetToolTip("Closing or minimizing hides the window and playback continues. " +
-		"Left-click the tray icon to show the window, middle-click to play/pause, or scroll to adjust volume.")
+	// --- Desktop / Platform integration ---
+	groupTitle := "Desktop & KDE integration"
+	trayLabel := "Keep playing in the KDE system tray when the window is closed or minimized"
+	trayTip := "Closing or minimizing hides the window and playback continues. " +
+		"Left-click the tray icon to show the window, middle-click to play/pause, or scroll to adjust volume."
+	notifyLabel := "Show a KDE desktop notification when the song changes while hidden"
+	notifyTip := ""
+	if runtime.GOOS == "windows" {
+		groupTitle = "Windows integration"
+		trayLabel = "Keep playing in the Windows system tray when the window is closed or minimized"
+		trayTip = "Closing or minimizing hides the window and playback continues. " +
+			"Left-click the tray icon to show the window, middle-click to play/pause, or right-click for playback controls."
+		notifyLabel = "Show a Windows notification when the song changes while hidden"
+		notifyTip = "Displays a Windows notification when a new song starts while the window is hidden or unfocused. Requires the Windows system tray option above."
+	}
 
-	notifyCheck := qt.NewQCheckBox3("Show a KDE desktop notification when the song changes while hidden")
+	windowGroup := qt.NewQGroupBox3(groupTitle)
+	toTray := qt.NewQCheckBox3(trayLabel)
+	toTray.SetChecked(prefs.MinimizeToTray)
+	toTray.SetToolTip(trayTip)
+
+	notifyCheck := qt.NewQCheckBox3(notifyLabel)
 	notifyCheck.SetChecked(prefs.TrackNotifications)
+	if notifyTip != "" {
+		notifyCheck.SetToolTip(notifyTip)
+	}
+	if runtime.GOOS == "windows" {
+		notifyCheck.SetEnabled(prefs.MinimizeToTray)
+		toTray.OnToggled(func(checked bool) { notifyCheck.SetEnabled(checked) })
+	}
 
 	windowLayout := qt.NewQVBoxLayout2()
 	windowLayout.AddWidget(toTray.QWidget)

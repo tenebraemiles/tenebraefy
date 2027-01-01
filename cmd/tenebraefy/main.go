@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
 
 	qt "github.com/mappu/miqt/qt6"
 
@@ -16,7 +17,7 @@ import (
 )
 
 // version is overridden at build time via -ldflags "-X main.version=...".
-var version = "0.2.2"
+var version = "0.2.3"
 
 func main() {
 	verbose := flag.Bool("v", false, "log debug messages")
@@ -42,11 +43,15 @@ func main() {
 	kf6.InitTheme()
 	qt.NewQApplication(os.Args)
 	kf6.InitStyle()
+	summary := "A native Qt 6 / KDE Spotify client powered by go-librespot"
+	if runtime.GOOS == "windows" {
+		summary = "A native Qt 6 Spotify client for Windows powered by go-librespot"
+	}
 	kf6.InitApp(
 		"tenebraefy",
 		"Tenebraefy",
 		version,
-		"A native Qt 6 / KDE Spotify client powered by go-librespot",
+		summary,
 		"https://github.com/tenebraemiles/tenebraefy",
 		"tenebraefy.local",
 	)
