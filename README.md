@@ -75,15 +75,24 @@ go build -ldflags "-s -w" -o tenebraefy ./cmd/tenebraefy
 
 The first build compiles the Qt bindings and takes a few minutes; later builds are fast.
 
-To add Tenebraefy to your application launcher with its icon:
+### Install for your user (launcher entry + icons)
 
 ```sh
-install -Dm755 tenebraefy ~/.local/bin/tenebraefy
-install -Dm644 assets/tenebraefy.svg ~/.local/share/icons/hicolor/scalable/apps/tenebraefy.svg
-install -Dm644 packaging/tenebraefy.desktop ~/.local/share/applications/tenebraefy.desktop
+scripts/install-user.sh              # binary to ~/.local/bin, icons + .desktop entry to ~/.local/share
+scripts/install-user.sh --uninstall
 ```
 
-`~/.local/bin` must be on your `PATH`. The icon is drawn in `assets/tenebraefy.svg`; after changing it, run `go generate ./assets` (needs `rsvg-convert`) to re-render the PNGs embedded in the binary.
+### Packaging scripts
+
+Each package format can also be built locally into `dist/`:
+
+- **Arch Linux**: `scripts/package-arch.sh` (uses `packaging/arch/PKGBUILD`)
+- **Fedora RPM**: `scripts/package-fedora.sh` (uses `packaging/rpm/tenebraefy.spec`)
+- **Debian / Ubuntu DEB**: `scripts/package-deb.sh [distro]` (auto-detects distro tag from `/etc/os-release`)
+- **AppImage**: `scripts/package-appimage.sh`
+- **Third-party notices**: `python3 scripts/third_party_notices.py` (regenerates `THIRD-PARTY-NOTICES.md`)
+
+The icon is drawn in `assets/tenebraefy.svg`; after changing it, run `go generate ./assets` (needs `rsvg-convert`) to re-render the PNGs embedded in the binary.
 
 ## Configuration & cache
 
@@ -108,7 +117,8 @@ On first run, your browser opens a Spotify pairing page and the app shows the sa
 | `internal/ui` | Qt 6 / KF6 window, Home, Search, Album/Artist pages, Lyrics, and Playing Now dock |
 | `internal/webapi` | Fallback Spotify Web API client |
 | `assets` | Application SVG/PNG icons, embedded in the binary |
-| `packaging` | Desktop entry and distro packaging definitions (Arch, RPM, DEB, AppImage) |
+| `scripts` | User install/uninstall, distro packaging, and third-party notice scripts |
+| `packaging` | Desktop entry, Arch `PKGBUILD`, and Fedora `.spec` |
 | `third_party/go-librespot` | Patched go-librespot v0.10.8 |
 
 ## Credits & Third-Party Libraries

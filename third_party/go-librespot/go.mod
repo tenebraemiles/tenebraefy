@@ -16,7 +16,7 @@ require (
 	github.com/knadh/koanf/providers/file v1.2.1
 	github.com/knadh/koanf/providers/posflag v1.0.2
 	github.com/knadh/koanf/v2 v2.4.1
-	github.com/oapi-codegen/runtime v1.10.0
+	github.com/oapi-codegen/runtime v1.11.0
 	github.com/rs/cors v1.11.1
 	github.com/sirupsen/logrus v1.10.2
 	github.com/spf13/pflag v1.1.0
@@ -24,7 +24,7 @@ require (
 	github.com/xlab/vorbis-go v0.0.0-20261030222552-cfbc67241c69
 	go.uber.org/goleak v1.3.0
 	golang.org/x/crypto v0.62.0
-	golang.org/x/exp v0.0.0-20261218190411-d2ce13eaf1d9
+	golang.org/x/exp v0.0.0-20261221221335-b60be12c2001
 	golang.org/x/net v0.65.0
 	golang.org/x/oauth2 v0.38.0
 	golang.org/x/sys v0.51.0
@@ -38,7 +38,7 @@ require (
 	github.com/go-viper/mapstructure/v2 v2.6.0 // indirect
 	github.com/google/uuid v1.6.0 // indirect
 	github.com/knadh/koanf/maps v0.1.3 // indirect
-	github.com/miekg/dns v1.1.74 // indirect
+	github.com/miekg/dns v1.1.75 // indirect
 	github.com/mitchellh/copystructure v1.2.0 // indirect
 	github.com/mitchellh/reflectwalk v1.0.2 // indirect
 	github.com/stretchr/objx v0.9.0 // indirect

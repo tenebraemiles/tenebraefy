@@ -32,7 +32,7 @@ optdepends=(
   'breeze-icons: Native KDE Plasma Breeze icon theme'
 )
 makedepends=('go' 'gcc' 'pkgconf')
-options=('!lto')
+options=('!lto' '!debug')
 
 if [[ -n "${TENEBRAEFY_LOCAL_SRC:-}" ]]; then
   source=()
