@@ -213,6 +213,8 @@ jobs:
           msystem: UCRT64
           path-type: inherit
           update: true
+          # Avoid cache-key reservation collision with the parallel windows-portable job.
+          cache: false
           install: >-
             mingw-w64-ucrt-x86_64-toolchain
             mingw-w64-ucrt-x86_64-pkgconf
