@@ -97,6 +97,12 @@ func SyncSystemColorScheme() {}
 // colors natively).
 func SyncWindowTitleBar(*qt.QWidget) {}
 
+// StylePopupMenu is a no-op on KDE Plasma (Breeze / Plasma draws menus natively).
+func StylePopupMenu(*qt.QMenu) {}
+
+// SyncPopupCorners is a no-op on KDE Plasma.
+func SyncPopupCorners(*qt.QWidget) {}
+
 // ShowAboutDialog opens KDE's native KAboutApplicationDialog.
 func ShowAboutDialog(parent *qt.QWidget) {
 	var p unsafe.Pointer

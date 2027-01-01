@@ -19,6 +19,7 @@ type tray struct {
 	w            *Window
 	menu         *qt.QMenu
 	toggleAction *qt.QAction
+	playAction   *qt.QAction
 	sni          *kf6.StatusNotifierItem
 
 	// enabled is set while minimizing or closing hides the window to the tray.
@@ -34,25 +35,51 @@ func newTray(w *Window) *tray {
 	t.menu = qt.NewQMenu(w.window.QWidget)
 	t.toggleAction = t.menu.AddActionWithText("&Hide Tenebraefy")
 	t.toggleAction.OnTriggered(t.toggleWindow)
-	t.menu.OnAboutToShow(t.syncToggleAction)
+	t.menu.OnAboutToShow(t.prepareMenu)
+	t.menu.OnShowEvent(func(super func(*qt.QShowEvent), event *qt.QShowEvent) {
+		super(event)
+		kf6.SyncPopupCorners(t.menu.QWidget)
+	})
 	t.menu.AddSeparator()
-	t.menu.AddActionWithText("&Play/Pause").OnTriggered(w.playPause)
+	t.playAction = t.menu.AddActionWithText("&Play/Pause")
+	t.playAction.OnTriggered(w.playPause)
 	t.menu.AddActionWithText("&Next").OnTriggered(func() { w.command((*engine.Engine).Next) })
 	t.menu.AddActionWithText("P&revious").OnTriggered(func() { w.command((*engine.Engine).Prev) })
 	t.menu.AddSeparator()
 	t.menu.AddActionWithText("&Quit").OnTriggered(w.quit)
+	kf6.StylePopupMenu(t.menu)
 
 	return t
 }
 
+func (t *tray) prepareMenu() {
+	t.syncToggleAction()
+	kf6.StylePopupMenu(t.menu)
+}
+
+func (t *tray) refreshTheme() {
+	if t != nil && t.menu != nil {
+		kf6.StylePopupMenu(t.menu)
+	}
+}
+
 func (t *tray) syncToggleAction() {
-	if t == nil || t.toggleAction == nil {
+	if t == nil {
 		return
 	}
-	if t.w.window.IsVisible() && !t.w.window.IsMinimized() {
-		t.toggleAction.SetText("&Hide Tenebraefy")
-	} else {
-		t.toggleAction.SetText("&Show Tenebraefy")
+	if t.toggleAction != nil {
+		if t.w.window.IsVisible() && !t.w.window.IsMinimized() {
+			t.toggleAction.SetText("&Hide Tenebraefy")
+		} else {
+			t.toggleAction.SetText("&Show Tenebraefy")
+		}
+	}
+	if t.playAction != nil && t.w.np != nil {
+		if t.w.np.playing {
+			t.playAction.SetText("&Pause")
+		} else {
+			t.playAction.SetText("&Play")
+		}
 	}
 }
 

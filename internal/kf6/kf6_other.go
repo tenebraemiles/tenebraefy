@@ -143,13 +143,68 @@ func SyncSystemColorScheme() {
 	}
 }
 
+func isDecoratedWindow(w *qt.QWidget) bool {
+	if w == nil || !w.IsWindow() || !w.IsVisible() {
+		return false
+	}
+	wt := w.WindowType()
+	return wt == qt.Window || wt == qt.Dialog
+}
+
 // SyncWindowTitleBar updates a top-level window's native Windows title bar to
 // match the currently applied Dark or Light theme. Call right after Show().
 func SyncWindowTitleBar(w *qt.QWidget) {
-	if w == nil || !w.IsWindow() || !w.IsVisible() {
+	if !isDecoratedWindow(w) {
 		return
 	}
 	applyPlatformTitleBar(w.WinId(), appliedDark)
+}
+
+// StylePopupMenu applies a clean, modern Windows 11-style stylesheet to a
+// popup QMenu (such as the system tray context menu) matching the active Dark
+// or Light theme.
+func StylePopupMenu(menu *qt.QMenu) {
+	if menu == nil {
+		return
+	}
+	var bg, fg, border, hoverBg, hoverFg, sep, disabledFg string
+	if appliedDark {
+		bg = "#25262c"
+		fg = "#f0f2f5"
+		border = "#3e404a"
+		hoverBg = "#373944"
+		hoverFg = "#ffffff"
+		sep = "#3a3c46"
+		disabledFg = "#767b86"
+	} else {
+		bg = "#ffffff"
+		fg = "#18181b"
+		border = "#d4d7de"
+		hoverBg = "#eaecef"
+		hoverFg = "#18181b"
+		sep = "#e2e5eb"
+		disabledFg = "#969ba5"
+	}
+	qss := fmt.Sprintf(
+		"QMenu { background-color: %s; color: %s; border: 1px solid %s; padding: 4px 0px; } "+
+			"QMenu::item { background-color: transparent; color: %s; padding: 6px 24px 6px 14px; margin: 1px 5px; border-radius: 4px; } "+
+			"QMenu::item:selected { background-color: %s; color: %s; } "+
+			"QMenu::item:disabled { color: %s; } "+
+			"QMenu::separator { height: 1px; background-color: %s; margin: 4px 10px; }",
+		bg, fg, border, fg, hoverBg, hoverFg, disabledFg, sep,
+	)
+	if menu.StyleSheet() != qss {
+		menu.SetStyleSheet(qss)
+	}
+}
+
+// SyncPopupCorners applies Windows 11 native rounded popup corners to a shown
+// popup widget (e.g., inside QMenu::showEvent).
+func SyncPopupCorners(w *qt.QWidget) {
+	if w == nil || !w.IsVisible() {
+		return
+	}
+	applyPlatformPopupCorners(w.WinId())
 }
 
 // AddColorSchemeMenu inserts a Color Scheme submenu (System Default, Dark,
@@ -194,13 +249,12 @@ func applyResolvedTheme(dark bool) {
 	applyingTheme = true
 	defer func() { applyingTheme = false }()
 
-	// Always install a fresh Fusion style instance so Qt tears down and rebuilds
-	// QStyleSheetStyle rule/brush caches across all widgets on every switch.
-	st := qt.QStyleFactory_Create("Fusion")
-	if st != nil {
-		qt.QApplication_SetStyle(st)
-	} else {
-		st = qt.QApplication_Style()
+	st := qt.QApplication_Style()
+	if st == nil || !strings.EqualFold(st.ObjectName(), "Fusion") {
+		if fusion := qt.QStyleFactory_Create("Fusion"); fusion != nil {
+			qt.QApplication_SetStyle(fusion)
+			st = fusion
+		}
 	}
 
 	var p *qt.QPalette
@@ -214,10 +268,10 @@ func applyResolvedTheme(dark bool) {
 	appliedDark = dark
 	themeApplied = true
 
-	repolishAllWidgets(dark)
+	repolishAllWidgets()
 }
 
-func repolishAllWidgets(dark bool) {
+func repolishAllWidgets() {
 	for _, w := range qt.QApplication_AllWidgets() {
 		if w == nil {
 			continue
@@ -236,12 +290,15 @@ func repolishAllWidgets(dark bool) {
 			w.Update()
 		}
 	}
-	for _, w := range qt.QApplication_TopLevelWidgets() {
-		if w != nil && w.IsWindow() && w.IsVisible() {
-			applyPlatformTitleBar(w.WinId(), dark)
-			w.Repaint()
+	// Defer DWM title-bar updates to the next event-loop tick so any open
+	// Color Scheme popup menu has closed, and skip non-decorated popups/tooltips.
+	mainthread.Start(func() {
+		for _, w := range qt.QApplication_TopLevelWidgets() {
+			if isDecoratedWindow(w) {
+				applyPlatformTitleBar(w.WinId(), appliedDark)
+			}
 		}
-	}
+	})
 }
 
 func buildDarkPalette(st *qt.QStyle) *qt.QPalette {

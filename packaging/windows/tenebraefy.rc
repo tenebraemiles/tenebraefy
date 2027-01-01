@@ -7,10 +7,10 @@
   #define APP_VER_MINOR 2
 #endif
 #ifndef APP_VER_PATCH
-  #define APP_VER_PATCH 6
+  #define APP_VER_PATCH 7
 #endif
 #ifndef APP_VER_STR
-  #define APP_VER_STR "0.2.6"
+  #define APP_VER_STR "0.2.7"
 #endif
 
 1 ICON "../../assets/tenebraefy.ico"

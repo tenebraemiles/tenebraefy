@@ -11,21 +11,21 @@ import (
 )
 
 const (
-	dwmwaUseImmersiveDarkMode          = 20
+	dwmwaUseImmersiveDarkMode           = 20
 	dwmwaUseImmersiveDarkModeBefore20H1 = 19
+	dwmwaWindowCornerPreference         = 33
 
-	swpNoSize       = 0x0001
-	swpNoMove       = 0x0002
-	swpNoZOrder     = 0x0004
-	swpNoActivate   = 0x0010
-	swpFrameChanged = 0x0020
+	dwmwcpRoundSmall = 3
+
+	rdwInvalidate = 0x0001
+	rdwFrame      = 0x0400
 )
 
 var (
-	dwmapiDLL               = windows.NewLazySystemDLL("dwmapi.dll")
-	procDwmSetWindowAttr    = dwmapiDLL.NewProc("DwmSetWindowAttribute")
-	user32DLL               = windows.NewLazySystemDLL("user32.dll")
-	procSetWindowPos        = user32DLL.NewProc("SetWindowPos")
+	dwmapiDLL            = windows.NewLazySystemDLL("dwmapi.dll")
+	procDwmSetWindowAttr = dwmapiDLL.NewProc("DwmSetWindowAttribute")
+	user32DLL            = windows.NewLazySystemDLL("user32.dll")
+	procRedrawWindow     = user32DLL.NewProc("RedrawWindow")
 )
 
 // platformPrefersDark reads Windows's AppsUseLightTheme preference so System
@@ -49,7 +49,8 @@ func platformPrefersDark() bool {
 }
 
 // applyPlatformTitleBar toggles Windows 10/11's native dark title bar frame
-// (DWMWA_USE_IMMERSIVE_DARK_MODE) so the window chrome matches the active theme.
+// (DWMWA_USE_IMMERSIVE_DARK_MODE) without invoking SetWindowPos/SWP_FRAMECHANGED
+// so Qt's QWindowsWindow non-client frame geometry is never disturbed.
 func applyPlatformTitleBar(hwnd uintptr, dark bool) {
 	if hwnd == 0 {
 		return
@@ -72,8 +73,20 @@ func applyPlatformTitleBar(hwnd uintptr, dark bool) {
 			unsafe.Sizeof(flag),
 		)
 	}
-	_, _, _ = procSetWindowPos.Call(
-		hwnd, 0, 0, 0, 0, 0,
-		swpNoMove|swpNoSize|swpNoZOrder|swpNoActivate|swpFrameChanged,
+	_, _, _ = procRedrawWindow.Call(hwnd, 0, 0, rdwInvalidate|rdwFrame)
+}
+
+// applyPlatformPopupCorners requests Windows 11's native small rounded corners
+// and soft shadow for popup menus (ignored harmlessly on Windows 10).
+func applyPlatformPopupCorners(hwnd uintptr) {
+	if hwnd == 0 {
+		return
+	}
+	pref := int32(dwmwcpRoundSmall)
+	_, _, _ = procDwmSetWindowAttr.Call(
+		hwnd,
+		dwmwaWindowCornerPreference,
+		uintptr(unsafe.Pointer(&pref)),
+		unsafe.Sizeof(pref),
 	)
 }

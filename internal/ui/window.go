@@ -664,6 +664,9 @@ func (w *Window) refreshTheme() {
 	w.followedArtistsPage.refreshIcons()
 	w.lyrics.refreshTheme()
 	w.queue.refreshTheme()
+	if w.tray != nil {
+		w.tray.refreshTheme()
+	}
 	if w.eq != nil {
 		w.eq.refreshTheme()
 	}

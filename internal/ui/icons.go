@@ -2,6 +2,7 @@ package ui
 
 import (
 	"math"
+	"runtime"
 
 	qt "github.com/mappu/miqt/qt6"
 )
@@ -62,12 +63,16 @@ func ensureFallbackIconCache(fg, selFg *qt.QColor) {
 }
 
 // uiIcon returns the native desktop theme icon when available (e.g., Breeze on
-// KDE Plasma / Linux), and falls back to a cached, crisp HiDPI multi-state
-// vector icon drawn with QPainter on platforms without a Freedesktop icon
-// theme (such as Windows 11). Must be called on the Qt main thread.
+// KDE Plasma / Linux), and draws a cached, crisp HiDPI multi-state vector icon
+// with QPainter on Windows (bypassing Qt 6's qwindows.dll Segoe Fluent glyph
+// engine, which intercepts a subset of Freedesktop names and caches stale
+// Normal-state colors across Light/Dark palette switches until hovered).
+// Must be called on the Qt main thread.
 func uiIcon(name string) *qt.QIcon {
-	if ic := qt.QIcon_FromTheme(name); ic != nil && !ic.IsNull() {
-		return ic
+	if runtime.GOOS != "windows" {
+		if ic := qt.QIcon_FromTheme(name); ic != nil && !ic.IsNull() {
+			return ic
+		}
 	}
 	fg, disFg, selFg := iconPaletteColors()
 	ensureFallbackIconCache(fg, selFg)
@@ -85,8 +90,10 @@ func uiIcon(name string) *qt.QIcon {
 // its fallback pixmap uses the palette's HighlightedText color — suited for
 // buttons styled with `background: palette(highlight)` when checked.
 func uiHighlightCheckedIcon(name string) *qt.QIcon {
-	if ic := qt.QIcon_FromTheme(name); ic != nil && !ic.IsNull() {
-		return ic
+	if runtime.GOOS != "windows" {
+		if ic := qt.QIcon_FromTheme(name); ic != nil && !ic.IsNull() {
+			return ic
+		}
 	}
 	fg, disFg, selFg := iconPaletteColors()
 	ensureFallbackIconCache(fg, selFg)

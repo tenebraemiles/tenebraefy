@@ -12,3 +12,5 @@ func platformPrefersDark() bool {
 }
 
 func applyPlatformTitleBar(uintptr, bool) {}
+
+func applyPlatformPopupCorners(uintptr) {}
