@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"runtime"
 
+	"github.com/devgianlu/go-librespot/player"
 	qt "github.com/mappu/miqt/qt6"
 
 	"github.com/tenebraemiles/tenebraefy/internal/engine"
@@ -17,7 +18,7 @@ import (
 )
 
 // version is overridden at build time via -ldflags "-X main.version=...".
-var version = "0.2.4"
+var version = "0.2.5"
 
 func main() {
 	verbose := flag.Bool("v", false, "log debug messages")
@@ -79,6 +80,11 @@ func main() {
 				NormalisationAlbumGain: prefs.NormalisationAlbumGain,
 				CrossfadeMs:            prefs.CrossfadeMs,
 				DisableAutoplay:        prefs.DisableAutoplay,
+				Equalizer: player.EqualizerConfig{
+					Enabled: prefs.Equalizer.Enabled,
+					Preamp:  prefs.Equalizer.Preamp,
+					Bands:   prefs.Equalizer.Bands,
+				},
 				Log:                    log,
 			})
 		},

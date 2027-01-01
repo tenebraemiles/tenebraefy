@@ -79,6 +79,8 @@ type Player struct {
 	// streamGen counts the primary streams set, so that events can say which
 	// one they came from. Written only by manageLoop, read from anywhere.
 	streamGen atomic.Uint64
+
+	eq *Equalizer
 }
 
 type playerCmdType int
@@ -198,6 +200,10 @@ type Options struct {
 	//
 	// This is only supported on the pipe backend.
 	AudioOutputPipeWaitForReader bool
+
+	// Equalizer, when non-nil, processes the decoded stereo PCM stream in real
+	// time before it reaches the output device.
+	Equalizer *Equalizer
 }
 
 func NewPlayer(opts *Options) (*Player, error) {
@@ -240,6 +246,7 @@ func NewPlayer(opts *Options) (*Player, error) {
 		cmd:    make(chan playerCmd),
 		ev:     make(chan Event, 128),
 		closed: make(chan struct{}),
+		eq:     opts.Equalizer,
 	}
 
 	go p.manageLoop()
@@ -263,6 +270,7 @@ func (p *Player) manageLoop() {
 
 	// init main source
 	source := NewSwitchingAudioSource(p.crossfadeSamples)
+	source.SetEqualizer(p.eq)
 
 loop:
 	for {

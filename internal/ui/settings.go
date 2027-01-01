@@ -200,7 +200,13 @@ func (w *Window) showSettings() {
 	buttons := qt.NewQDialogButtonBox4(qt.QDialogButtonBox__Ok | qt.QDialogButtonBox__Cancel)
 	buttons.OnRejected(dlg.Reject)
 	buttons.OnAccepted(func() {
-		chosen := prefs
+		// Reload latest settings so layout, theme, or equalizer changes made
+		// while this dialog was open are preserved.
+		latest, err := settings.Load(w.configDir)
+		if err != nil {
+			latest = prefs
+		}
+		chosen := latest
 		if bitrate := options.CheckedId(); bitrate > 0 {
 			chosen.Bitrate = bitrate
 		}
@@ -212,8 +218,18 @@ func (w *Window) showSettings() {
 		chosen.LyricsFont = chosenLyricsFont
 		chosen.MinimizeToTray = toTray.IsChecked()
 		chosen.TrackNotifications = notifyCheck.IsChecked()
-		if chosen != prefs {
-			w.saveSettings(prefs, chosen)
+
+		changed := chosen.Bitrate != latest.Bitrate ||
+			chosen.NormalisationDisabled != latest.NormalisationDisabled ||
+			chosen.NormalisationAlbumGain != latest.NormalisationAlbumGain ||
+			chosen.DisableAutoplay != latest.DisableAutoplay ||
+			chosen.CrossfadeMs != latest.CrossfadeMs ||
+			chosen.LyricsOffsetMs != latest.LyricsOffsetMs ||
+			chosen.LyricsFont != latest.LyricsFont ||
+			chosen.MinimizeToTray != latest.MinimizeToTray ||
+			chosen.TrackNotifications != latest.TrackNotifications
+		if changed {
+			w.saveSettings(latest, chosen)
 		}
 		dlg.Accept()
 	})
@@ -227,6 +243,7 @@ func (w *Window) showSettings() {
 	layout.AddWidget(buttons.QWidget)
 	dlg.SetLayout(layout.QLayout)
 	dlg.Open()
+	kf6.SyncWindowTitleBar(dlg.QWidget)
 
 	e := w.engine
 	if e == nil {

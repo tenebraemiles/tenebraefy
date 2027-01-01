@@ -27,6 +27,10 @@ const (
 	// into a single refresh without adding noticeable lag.
 	queueRefreshDelay = 60 * time.Millisecond
 	queueCoverSize    = 44
+	// maxQueueDisplayTracks bounds how many upcoming context rows are created
+	// in QTreeWidget at once so large playlists render instantaneously on
+	// Windows and don't stall startup.
+	maxQueueDisplayTracks = 100
 )
 
 // queuePanel is the dock showing the currently playing track in a dedicated
@@ -72,6 +76,12 @@ type queuePanel struct {
 	// tree to their model.Track for right-click context menus.
 	queuedTracks map[int]model.Track
 	nextTracks   map[int]model.Track
+
+	// knownTracks caches resolved track metadata by URI (populated from disk
+	// cache and previously seen queues) so restored/reshuffled queues display
+	// track names immediately on startup without waiting for network batches.
+	knownTracks  map[string]model.Track
+	loadedCtxURI string
 }
 
 func newQueuePanel(w *Window) *queuePanel {
@@ -79,6 +89,7 @@ func newQueuePanel(w *Window) *queuePanel {
 		w:            w,
 		queuedTracks: make(map[int]model.Track),
 		nextTracks:   make(map[int]model.Track),
+		knownTracks:  make(map[string]model.Track),
 	}
 
 	// --- Pinned "Now Playing" card ---
@@ -211,6 +222,7 @@ func newQueuePanel(w *Window) *queuePanel {
 			syncingCols = true
 			dst.ResizeSection(idx, newSize)
 			syncingCols = false
+			w.scheduleSaveLayout()
 		})
 	}
 	syncHeader(q.tree.Header(), q.queuedTree.Header())
@@ -259,6 +271,11 @@ func newQueuePanel(w *Window) *queuePanel {
 	container.SetLayout(layout.QLayout)
 
 	q.dock = qt.NewQDockWidget2("Playing Now")
+	// Set objectName via Qt's Q_PROPERTY so QMainWindow::SaveState/RestoreState
+	// identifies this dock without hitting MIQT's temporary QAnyStringView wrapper.
+	dockName := qt.NewQVariant14("playingNowDock")
+	q.dock.SetProperty("objectName", dockName)
+	dockName.Delete()
 	q.dock.SetWidget(container)
 	q.dock.SetMinimumWidth(320)
 	q.dock.OnVisibilityChanged(func(visible bool) {
@@ -267,6 +284,7 @@ func newQueuePanel(w *Window) *queuePanel {
 		} else {
 			q.stop()
 		}
+		w.scheduleSaveLayout()
 	})
 
 	q.timer = qt.NewQTimer2(q.dock.QObject)
@@ -276,6 +294,27 @@ func newQueuePanel(w *Window) *queuePanel {
 	q.applyThemeColors()
 	q.showEmpty()
 	return q
+}
+
+func (q *queuePanel) columnWidths() []int {
+	h := q.tree.Header()
+	return []int{
+		h.SectionSize(queueColTitle),
+		h.SectionSize(queueColArtist),
+		h.SectionSize(queueColDuration),
+	}
+}
+
+func (q *queuePanel) applyColumnWidths(widths []int) {
+	if len(widths) < 3 {
+		return
+	}
+	for col := 0; col < 3; col++ {
+		if widths[col] >= 44 {
+			q.tree.Header().ResizeSection(col, widths[col])
+			q.queuedTree.Header().ResizeSection(col, widths[col])
+		}
+	}
 }
 
 func (q *queuePanel) applyThemeColors() {
@@ -318,7 +357,8 @@ func (q *queuePanel) refreshTheme() {
 			if item == nil {
 				continue
 			}
-			if q.last != nil && !q.last.Complete && tree == q.tree && i == count-1 {
+			if q.last != nil && tree == q.tree && i == count-1 &&
+				queueFooterText(q.last.Complete, max(0, len(q.last.Next)-maxQueueDisplayTracks)) != "" {
 				item.SetForeground(queueColTitle, mutedBrush)
 			}
 			item.SetForeground(queueColArtist, mutedBrush)
@@ -455,6 +495,9 @@ func (q *queuePanel) fetch() {
 				} else {
 					lastResolved, stalled = count, 0
 				}
+				if visibleQueueResolved(queue) {
+					resolved = true
+				}
 			}
 
 			done := err != nil || resolved || attempt >= tracksPollLimit || stalled >= tracksPollStallLimit
@@ -514,7 +557,9 @@ func queuePollDelay(attempt int) time.Duration {
 // position and updating existing tree rows in-place when only metadata filled in.
 func (q *queuePanel) show(queue *model.PlayQueue) {
 	if queue != nil {
+		q.warmContextCache(queue.ContextURI)
 		q.hydrateFromLocal(queue)
+		q.rememberResolved(queue)
 	}
 	if samePlayQueue(q.last, queue) {
 		return
@@ -561,7 +606,7 @@ func (q *queuePanel) show(queue *model.PlayQueue) {
 		// Show column header on the queued list only when there is no "Next from"
 		// list below it, so columns remain resizable without duplicating headers.
 		q.queuedTree.SetHeaderHidden(hasNext)
-		q.syncTrackTree(q.queuedTree, q.queuedTracks, prevQueued, queue.Queued, true, true, mutedBrush)
+		q.syncTrackTree(q.queuedTree, q.queuedTracks, prevQueued, queue.Queued, true, true, 0, 0, mutedBrush)
 		if hasNext {
 			const rowH = 28
 			h := min(len(queue.Queued)*rowH+4, 132)
@@ -582,7 +627,11 @@ func (q *queuePanel) show(queue *model.PlayQueue) {
 		q.nextHeading.SetText(heading)
 		q.nextHeading.SetToolTip(heading)
 		q.shuffleBadge.SetVisible(queue.Shuffle)
-		q.syncTrackTree(q.tree, q.nextTracks, prevNext, queue.Next, queue.Complete, prevComplete, mutedBrush)
+		visiblePrevNext := sliceCap(prevNext, maxQueueDisplayTracks)
+		visibleNext := sliceCap(queue.Next, maxQueueDisplayTracks)
+		hiddenCount := max(0, len(queue.Next)-len(visibleNext))
+		prevHiddenCount := max(0, len(prevNext)-len(visiblePrevNext))
+		q.syncTrackTree(q.tree, q.nextTracks, visiblePrevNext, visibleNext, queue.Complete, prevComplete, hiddenCount, prevHiddenCount, mutedBrush)
 	} else if len(prevNext) > 0 || !prevComplete {
 		q.tree.Clear()
 		clear(q.nextTracks)
@@ -598,12 +647,15 @@ func (q *queuePanel) show(queue *model.PlayQueue) {
 
 // syncTrackTree updates rows in-place when the URI order is unchanged, or
 // rebuilds the tree when tracks were added, removed, or reordered.
-func (q *queuePanel) syncTrackTree(tree *qt.QTreeWidget, trackMap map[int]model.Track, prev, next []model.Track, complete, prevComplete bool, mutedBrush *qt.QBrush) {
+func (q *queuePanel) syncTrackTree(tree *qt.QTreeWidget, trackMap map[int]model.Track, prev, next []model.Track, complete, prevComplete bool, hiddenCount, prevHiddenCount int, mutedBrush *qt.QBrush) {
+	footerText := queueFooterText(complete, hiddenCount)
+	prevFooterText := queueFooterText(prevComplete, prevHiddenCount)
+
 	expectedCount := len(next)
-	if !complete {
+	if footerText != "" {
 		expectedCount++
 	}
-	if sameTrackURIs(prev, next) && complete == prevComplete && tree.TopLevelItemCount() == expectedCount {
+	if sameTrackURIs(prev, next) && footerText == prevFooterText && tree.TopLevelItemCount() == expectedCount {
 		for i, t := range next {
 			if sameTrackRow(prev[i], t) {
 				continue
@@ -626,13 +678,91 @@ func (q *queuePanel) syncTrackTree(tree *qt.QTreeWidget, trackMap map[int]model.
 	for _, t := range next {
 		q.addTrackTo(tree, trackMap, t, mutedBrush)
 	}
-	if !complete {
-		more := qt.NewQTreeWidgetItem2([]string{"More tracks load as playback continues…"})
+	if footerText != "" {
+		more := qt.NewQTreeWidgetItem2([]string{footerText})
 		more.SetFlags(qt.ItemIsEnabled)
 		more.SetFont(queueColTitle, q.italicFont)
 		more.SetForeground(queueColTitle, mutedBrush)
 		tree.AddTopLevelItem(more)
 		more.SetFirstColumnSpanned(true)
+	}
+}
+
+func queueFooterText(complete bool, hiddenCount int) string {
+	switch {
+	case hiddenCount > 0 && !complete:
+		return fmt.Sprintf("…and %d+ more tracks", hiddenCount)
+	case hiddenCount > 0:
+		return fmt.Sprintf("…and %d more tracks", hiddenCount)
+	case !complete:
+		return "More tracks load as playback continues…"
+	default:
+		return ""
+	}
+}
+
+func sliceCap(tracks []model.Track, limit int) []model.Track {
+	if len(tracks) <= limit {
+		return tracks
+	}
+	return tracks[:limit]
+}
+
+// warmContextCache loads cached track metadata for contextURI from the local
+// library store off the UI thread once per context so Playing Now resolves
+// instantly without blocking window startup.
+func (q *queuePanel) warmContextCache(contextURI string) {
+	if contextURI == "" || contextURI == q.loadedCtxURI || q.w.libStore == nil || q.w.username == "" {
+		return
+	}
+	q.loadedCtxURI = contextURI
+	store, user := q.w.libStore, q.w.username
+	go func() {
+		cached, ok := store.Tracks(user, contextURI)
+		if !ok || len(cached) == 0 {
+			return
+		}
+		mainthread.Start(func() {
+			if q.w.quitting {
+				return
+			}
+			for _, t := range cached {
+				if t.URI != "" && t.Name != "" {
+					q.knownTracks[t.URI] = t
+				}
+			}
+			// If the currently displayed queue still has unresolved rows from
+			// this context, re-apply immediately with the newly warmed cache.
+			if q.last != nil && q.last.ContextURI == contextURI && !visibleQueueResolved(q.last) {
+				cp := *q.last
+				cp.Queued = slices.Clone(q.last.Queued)
+				cp.Next = slices.Clone(q.last.Next)
+				q.show(&cp)
+			}
+		})
+	}()
+}
+
+func (q *queuePanel) rememberResolved(queue *model.PlayQueue) {
+	if queue == nil {
+		return
+	}
+	// Keep knownTracks bounded so long listening sessions don't grow unbounded.
+	if len(q.knownTracks) > 4000 {
+		clear(q.knownTracks)
+	}
+	if queue.Current != nil && queue.Current.URI != "" && queue.Current.Name != "" {
+		q.knownTracks[queue.Current.URI] = *queue.Current
+	}
+	for _, t := range queue.Queued {
+		if t.URI != "" && t.Name != "" {
+			q.knownTracks[t.URI] = t
+		}
+	}
+	for _, t := range sliceCap(queue.Next, maxQueueDisplayTracks) {
+		if t.URI != "" && t.Name != "" {
+			q.knownTracks[t.URI] = t
+		}
 	}
 }
 
@@ -649,8 +779,9 @@ func (q *queuePanel) hydrateFromLocal(queue *model.PlayQueue) {
 			}
 		}
 	}
+	visibleNext := sliceCap(queue.Next, maxQueueDisplayTracks)
 	if !needsLookup {
-		for _, t := range queue.Next {
+		for _, t := range visibleNext {
 			if t.Name == "" {
 				needsLookup = true
 				break
@@ -661,7 +792,10 @@ func (q *queuePanel) hydrateFromLocal(queue *model.PlayQueue) {
 		return
 	}
 
-	known := make(map[string]model.Track, len(q.w.rawTracks)+32)
+	known := make(map[string]model.Track, len(q.knownTracks)+len(q.w.rawTracks)+32)
+	for uri, t := range q.knownTracks {
+		known[uri] = t
+	}
 	addSlice := func(tracks []model.Track) {
 		for _, t := range tracks {
 			if t.URI != "" && t.Name != "" {
@@ -705,7 +839,7 @@ func (q *queuePanel) hydrateFromLocal(queue *model.PlayQueue) {
 			}
 		}
 	}
-	for i := range queue.Next {
+	for i := range visibleNext {
 		if queue.Next[i].Name == "" {
 			if t, ok := known[queue.Next[i].URI]; ok {
 				queue.Next[i] = t
@@ -784,12 +918,32 @@ func countQueueMetadata(q *model.PlayQueue) int {
 			n++
 		}
 	}
-	for _, t := range q.Next {
+	for _, t := range sliceCap(q.Next, maxQueueDisplayTracks) {
 		if t.Name != "" {
 			n++
 		}
 	}
 	return n
+}
+
+func visibleQueueResolved(q *model.PlayQueue) bool {
+	if q == nil {
+		return true
+	}
+	if q.Current != nil && q.Current.Name == "" {
+		return false
+	}
+	for _, t := range q.Queued {
+		if t.Name == "" {
+			return false
+		}
+	}
+	for _, t := range sliceCap(q.Next, maxQueueDisplayTracks) {
+		if t.Name == "" {
+			return false
+		}
+	}
+	return true
 }
 
 func samePlayQueue(a, b *model.PlayQueue) bool {

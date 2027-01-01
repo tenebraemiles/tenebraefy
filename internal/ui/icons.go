@@ -342,6 +342,23 @@ func renderFallbackPixmap(name string, fg *qt.QColor, disabled bool) *qt.QPixmap
 		path.AddEllipse2(8.5, 11.8, 7, 7)
 		p.DrawPath(path)
 
+	case "view-media-equalizer":
+		// Three vertical fader rails with crisp slider knobs.
+		path.MoveTo2(6, 4.5)
+		path.LineTo2(6, 19.5)
+		path.MoveTo2(12, 4.5)
+		path.LineTo2(12, 19.5)
+		path.MoveTo2(18, 4.5)
+		path.LineTo2(18, 19.5)
+		p.DrawPath(path)
+
+		knobs := qt.NewQPainterPath()
+		knobs.AddEllipse2(3.8, 7.2, 4.4, 4.4)
+		knobs.AddEllipse2(9.8, 12.8, 4.4, 4.4)
+		knobs.AddEllipse2(15.8, 6.2, 4.4, 4.4)
+		p.FillPath(knobs, fillBrush)
+		knobs.Delete()
+
 	case "view-media-playlist":
 		path.MoveTo2(4, 6.5)
 		path.LineTo2(20, 6.5)

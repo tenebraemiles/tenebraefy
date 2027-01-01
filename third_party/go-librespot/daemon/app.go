@@ -70,6 +70,8 @@ type App struct {
 	// written on the player loop.
 	bitrate atomic.Int32
 
+	eq *player.Equalizer
+
 	closed bool
 }
 
@@ -102,6 +104,7 @@ func New(opts *Options) (*App, error) {
 		stateStore: opts.StateStore,
 		logoutCh:   make(chan *AppPlayer),
 		client:     librespot.NewHttpClient(),
+		eq:         player.NewEqualizer(opts.Equalizer),
 	}
 	app.bitrate.Store(int32(app.cfg.Bitrate))
 
@@ -362,12 +365,21 @@ func (app *App) newAppPlayer(ctx context.Context, creds any) (_ *AppPlayer, err 
 		AudioOutputPipe:              app.cfg.AudioOutputPipe,
 		AudioOutputPipeFormat:        app.cfg.AudioOutputPipeFormat,
 		AudioOutputPipeWaitForReader: app.cfg.AudioOutputPipeWaitForReader,
+
+		Equalizer: app.eq,
 	},
 	); err != nil {
 		return nil, fmt.Errorf("failed initializing player: %w", err)
 	}
 
 	return appPlayer, nil
+}
+
+// SetEqualizer updates the live 10-band equalizer immediately and lock-free.
+func (app *App) SetEqualizer(cfg player.EqualizerConfig) {
+	if app != nil && app.eq != nil {
+		app.eq.Configure(cfg)
+	}
 }
 
 func (app *App) runZeroconf(ctx context.Context) error {

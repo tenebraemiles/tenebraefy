@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
 
 	qt "github.com/mappu/miqt/qt6"
@@ -29,10 +30,15 @@ type appMetadata struct {
 }
 
 var (
-	metaMu         sync.RWMutex
-	appMeta        appMetadata
-	defaultStyle   string
-	defaultPalette *qt.QPalette
+	metaMu  sync.RWMutex
+	appMeta appMetadata
+
+	colorSchemeCb      func(string)
+	colorSchemeActions map[string]*qt.QAction
+	activeColorScheme  string
+	appliedDark        bool
+	themeApplied       bool
+	applyingTheme      bool
 
 	trayMu     sync.Mutex
 	activeTray *qt.QSystemTrayIcon
@@ -41,15 +47,13 @@ var (
 // InitTheme is a no-op outside Linux; Qt 6 uses the platform theme directly.
 func InitTheme() {}
 
-// InitStyle captures the native Windows 11 / platform style and palette so the
-// Color Scheme menu can switch cleanly between System Default, Dark, and Light.
+// InitStyle initializes the Fusion widget style with a complete Windows 11
+// Dark or Light palette matching the current OS theme. Using Fusion for all
+// three modes (System Default, Dark, Light) avoids Qt's QWindows11Style
+// palette/stylesheet bugs and guarantees consistent theme switching.
 func InitStyle() {
-	if s := qt.QApplication_Style(); s != nil {
-		defaultStyle = s.ObjectName()
-	}
-	if p := qt.QApplication_Palette(nil); p != nil {
-		defaultPalette = qt.NewQPalette7(p)
-	}
+	activeColorScheme = "system"
+	applyResolvedTheme(platformPrefersDark())
 }
 
 // InitApp stores application metadata for the About dialog and configures Qt's
@@ -100,6 +104,54 @@ func (d *DBusService) Close() {
 	}
 }
 
+// SetColorSchemeCallback registers a callback invoked whenever the user picks
+// a color scheme ("system", "dark", or "light") from the Color Scheme menu.
+func SetColorSchemeCallback(cb func(string)) {
+	colorSchemeCb = cb
+}
+
+// ApplyColorScheme applies a persisted color scheme ("system", "dark", or
+// "light") and syncs the Color Scheme menu checkmarks without re-firing the
+// persistence callback.
+func ApplyColorScheme(scheme string) {
+	switch scheme {
+	case "dark":
+		activeColorScheme = "dark"
+		applyResolvedTheme(true)
+	case "light":
+		activeColorScheme = "light"
+		applyResolvedTheme(false)
+	default:
+		activeColorScheme = "system"
+		applyResolvedTheme(platformPrefersDark())
+	}
+	if act, ok := colorSchemeActions[activeColorScheme]; ok && act != nil {
+		act.SetChecked(true)
+	}
+}
+
+// SyncSystemColorScheme re-reads the OS Dark/Light preference when the active
+// color scheme is "system" (for example when Windows toggles Dark/Light mode
+// while Tenebraefy is running).
+func SyncSystemColorScheme() {
+	if applyingTheme || activeColorScheme != "system" {
+		return
+	}
+	wantDark := platformPrefersDark()
+	if !themeApplied || wantDark != appliedDark {
+		applyResolvedTheme(wantDark)
+	}
+}
+
+// SyncWindowTitleBar updates a top-level window's native Windows title bar to
+// match the currently applied Dark or Light theme. Call right after Show().
+func SyncWindowTitleBar(w *qt.QWidget) {
+	if w == nil || !w.IsWindow() || !w.IsVisible() {
+		return
+	}
+	applyPlatformTitleBar(w.WinId(), appliedDark)
+}
+
 // AddColorSchemeMenu inserts a Color Scheme submenu (System Default, Dark,
 // Light) into menu.
 func AddColorSchemeMenu(menu *qt.QMenu, parent *qt.QObject) {
@@ -109,92 +161,166 @@ func AddColorSchemeMenu(menu *qt.QMenu, parent *qt.QObject) {
 	sub := menu.AddMenuWithTitle("Color Scheme")
 	group := qt.NewQActionGroup(parent)
 	group.SetExclusive(true)
+	colorSchemeActions = make(map[string]*qt.QAction, 3)
 
-	addChoice := func(label string, checked bool, apply func()) {
+	if activeColorScheme == "" {
+		activeColorScheme = "system"
+	}
+
+	addChoice := func(id, label string, apply func()) {
 		act := sub.AddActionWithText(label)
 		act.SetCheckable(true)
-		act.SetChecked(checked)
+		act.SetChecked(activeColorScheme == id)
 		group.AddAction(act)
-		act.OnTriggered(apply)
+		colorSchemeActions[id] = act
+		act.OnTriggered(func() {
+			activeColorScheme = id
+			apply()
+			if colorSchemeCb != nil {
+				colorSchemeCb(id)
+			}
+		})
 	}
 
-	addChoice("System Default", true, applySystemPalette)
-	addChoice("Dark", false, applyDarkPalette)
-	addChoice("Light", false, applyLightPalette)
+	addChoice("system", "System Default", func() { applyResolvedTheme(platformPrefersDark()) })
+	addChoice("dark", "Dark", func() { applyResolvedTheme(true) })
+	addChoice("light", "Light", func() { applyResolvedTheme(false) })
 }
 
-func applySystemPalette() {
-	if defaultStyle != "" {
-		if st := qt.QStyleFactory_Create(defaultStyle); st != nil {
-			qt.QApplication_SetStyle(st)
+func applyResolvedTheme(dark bool) {
+	if applyingTheme {
+		return
+	}
+	applyingTheme = true
+	defer func() { applyingTheme = false }()
+
+	st := qt.QApplication_Style()
+	if st == nil || !strings.EqualFold(st.ObjectName(), "Fusion") {
+		if fusion := qt.QStyleFactory_Create("Fusion"); fusion != nil {
+			qt.QApplication_SetStyle(fusion)
+			st = fusion
 		}
 	}
-	if defaultPalette != nil {
-		qt.QApplication_SetPalette(defaultPalette)
+
+	var p *qt.QPalette
+	if dark {
+		p = buildDarkPalette(st)
+	} else {
+		p = buildLightPalette(st)
+	}
+	qt.QApplication_SetPalette(p)
+	appliedDark = dark
+	themeApplied = true
+
+	repolishAllWidgets(dark)
+}
+
+func repolishAllWidgets(dark bool) {
+	for _, w := range qt.QApplication_AllWidgets() {
+		if w == nil {
+			continue
+		}
+		// Force QStyleSheetStyle to flush and re-resolve cached palette(...) colors.
+		// QWidget::setStyleSheet is a no-op if the string is unchanged, so clear first.
+		if qss := w.StyleSheet(); strings.Contains(qss, "palette(") {
+			w.SetStyleSheet("")
+			w.SetStyleSheet(qss)
+		}
+		if st := w.Style(); st != nil {
+			st.Unpolish(w)
+			st.Polish(w)
+		}
+		w.Update()
+	}
+	for _, w := range qt.QApplication_TopLevelWidgets() {
+		if w != nil && w.IsWindow() && w.IsVisible() {
+			applyPlatformTitleBar(w.WinId(), dark)
+		}
 	}
 }
 
-func applyDarkPalette() {
-	if st := qt.QStyleFactory_Create("Fusion"); st != nil {
-		qt.QApplication_SetStyle(st)
+func buildDarkPalette(st *qt.QStyle) *qt.QPalette {
+	var p *qt.QPalette
+	if st != nil {
+		p = st.StandardPalette()
+	} else {
+		p = qt.NewQPalette()
 	}
-	p := qt.NewQPalette()
-	defer p.Delete()
 	setRole := func(role qt.QPalette__ColorRole, r, g, b int) {
 		p.SetColor2(role, qt.QColor_FromRgb2(r, g, b))
 	}
-	setRole(qt.QPalette__Window, 30, 31, 34)
+	setRole(qt.QPalette__Window, 32, 33, 37)
 	setRole(qt.QPalette__WindowText, 240, 242, 245)
-	setRole(qt.QPalette__Base, 24, 25, 28)
-	setRole(qt.QPalette__AlternateBase, 42, 44, 49)
-	setRole(qt.QPalette__ToolTipBase, 36, 38, 43)
+	setRole(qt.QPalette__Base, 24, 25, 29)
+	setRole(qt.QPalette__AlternateBase, 40, 42, 48)
+	setRole(qt.QPalette__ToolTipBase, 42, 44, 50)
 	setRole(qt.QPalette__ToolTipText, 240, 242, 245)
 	setRole(qt.QPalette__Text, 240, 242, 245)
-	setRole(qt.QPalette__PlaceholderText, 148, 154, 166)
-	setRole(qt.QPalette__Button, 45, 47, 52)
+	setRole(qt.QPalette__PlaceholderText, 146, 152, 165)
+	setRole(qt.QPalette__Button, 46, 48, 55)
 	setRole(qt.QPalette__ButtonText, 240, 242, 245)
 	setRole(qt.QPalette__BrightText, 255, 255, 255)
-	setRole(qt.QPalette__Mid, 68, 71, 79)
-	setRole(qt.QPalette__Dark, 20, 21, 24)
+	setRole(qt.QPalette__Light, 72, 75, 84)
+	setRole(qt.QPalette__Midlight, 58, 61, 69)
+	setRole(qt.QPalette__Mid, 66, 69, 78)
+	setRole(qt.QPalette__Dark, 20, 21, 25)
+	setRole(qt.QPalette__Shadow, 12, 13, 16)
 	setRole(qt.QPalette__Highlight, 61, 174, 233)
 	setRole(qt.QPalette__HighlightedText, 255, 255, 255)
-	setRole(qt.QPalette__Link, 76, 194, 255)
-	disText := qt.QColor_FromRgb2(122, 127, 138)
+	setRole(qt.QPalette__Link, 88, 196, 255)
+	setRole(qt.QPalette__LinkVisited, 156, 130, 255)
+
+	disText := qt.QColor_FromRgb2(118, 123, 134)
 	p.SetColor(qt.QPalette__Disabled, qt.QPalette__WindowText, disText)
 	p.SetColor(qt.QPalette__Disabled, qt.QPalette__Text, disText)
 	p.SetColor(qt.QPalette__Disabled, qt.QPalette__ButtonText, disText)
-	qt.QApplication_SetPalette(p)
+	p.SetColor(qt.QPalette__Disabled, qt.QPalette__Base, qt.QColor_FromRgb2(28, 29, 33))
+	p.SetColor(qt.QPalette__Disabled, qt.QPalette__Button, qt.QColor_FromRgb2(38, 40, 46))
+	p.SetColor(qt.QPalette__Disabled, qt.QPalette__Highlight, qt.QColor_FromRgb2(56, 62, 72))
+	p.SetColor(qt.QPalette__Disabled, qt.QPalette__HighlightedText, qt.QColor_FromRgb2(140, 145, 156))
+	return p
 }
 
-func applyLightPalette() {
-	if st := qt.QStyleFactory_Create("Fusion"); st != nil {
-		qt.QApplication_SetStyle(st)
+func buildLightPalette(st *qt.QStyle) *qt.QPalette {
+	var p *qt.QPalette
+	if st != nil {
+		p = st.StandardPalette()
+	} else {
+		p = qt.NewQPalette()
 	}
-	p := qt.NewQPalette()
-	defer p.Delete()
 	setRole := func(role qt.QPalette__ColorRole, r, g, b int) {
 		p.SetColor2(role, qt.QColor_FromRgb2(r, g, b))
 	}
-	setRole(qt.QPalette__Window, 243, 243, 243)
-	setRole(qt.QPalette__WindowText, 28, 28, 30)
+	setRole(qt.QPalette__Window, 243, 244, 246)
+	setRole(qt.QPalette__WindowText, 24, 24, 27)
 	setRole(qt.QPalette__Base, 255, 255, 255)
-	setRole(qt.QPalette__AlternateBase, 235, 237, 240)
+	setRole(qt.QPalette__AlternateBase, 238, 240, 243)
 	setRole(qt.QPalette__ToolTipBase, 255, 255, 255)
-	setRole(qt.QPalette__ToolTipText, 28, 28, 30)
-	setRole(qt.QPalette__Text, 28, 28, 30)
-	setRole(qt.QPalette__PlaceholderText, 110, 114, 122)
-	setRole(qt.QPalette__Button, 236, 236, 236)
-	setRole(qt.QPalette__ButtonText, 28, 28, 30)
-	setRole(qt.QPalette__BrightText, 0, 0, 0)
-	setRole(qt.QPalette__Mid, 198, 200, 204)
+	setRole(qt.QPalette__ToolTipText, 24, 24, 27)
+	setRole(qt.QPalette__Text, 24, 24, 27)
+	setRole(qt.QPalette__PlaceholderText, 107, 114, 128)
+	setRole(qt.QPalette__Button, 236, 238, 241)
+	setRole(qt.QPalette__ButtonText, 24, 24, 27)
+	setRole(qt.QPalette__BrightText, 255, 255, 255)
+	setRole(qt.QPalette__Light, 255, 255, 255)
+	setRole(qt.QPalette__Midlight, 245, 246, 248)
+	setRole(qt.QPalette__Mid, 203, 207, 214)
+	setRole(qt.QPalette__Dark, 166, 171, 180)
+	setRole(qt.QPalette__Shadow, 120, 125, 134)
 	setRole(qt.QPalette__Highlight, 0, 103, 192)
 	setRole(qt.QPalette__HighlightedText, 255, 255, 255)
 	setRole(qt.QPalette__Link, 0, 103, 192)
-	disText := qt.QColor_FromRgb2(148, 152, 160)
+	setRole(qt.QPalette__LinkVisited, 102, 51, 153)
+
+	disText := qt.QColor_FromRgb2(150, 155, 165)
 	p.SetColor(qt.QPalette__Disabled, qt.QPalette__WindowText, disText)
 	p.SetColor(qt.QPalette__Disabled, qt.QPalette__Text, disText)
 	p.SetColor(qt.QPalette__Disabled, qt.QPalette__ButtonText, disText)
-	qt.QApplication_SetPalette(p)
+	p.SetColor(qt.QPalette__Disabled, qt.QPalette__Base, qt.QColor_FromRgb2(246, 247, 249))
+	p.SetColor(qt.QPalette__Disabled, qt.QPalette__Button, qt.QColor_FromRgb2(240, 241, 244))
+	p.SetColor(qt.QPalette__Disabled, qt.QPalette__Highlight, qt.QColor_FromRgb2(195, 205, 218))
+	p.SetColor(qt.QPalette__Disabled, qt.QPalette__HighlightedText, qt.QColor_FromRgb2(245, 246, 248))
+	return p
 }
 
 // ShowAboutDialog opens a native Qt About dialog with license and component
@@ -265,6 +391,7 @@ func ShowAboutDialog(parent *qt.QWidget) {
 	layout.AddLayout(btnRow.QLayout)
 	dlg.SetLayout(layout.QLayout)
 	dlg.Show()
+	SyncWindowTitleBar(dlg.QWidget)
 }
 
 // Notify displays a Windows 11 / desktop notification via the active system

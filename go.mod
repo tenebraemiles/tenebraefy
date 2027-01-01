@@ -6,6 +6,7 @@ require (
 	github.com/devgianlu/go-librespot v0.10.8
 	github.com/mappu/miqt v0.15.0
 	golang.org/x/sync v0.25.0
+	golang.org/x/sys v0.51.0
 )
 
 require (
@@ -31,7 +32,6 @@ require (
 	golang.org/x/exp v0.0.0-20261221221335-b60be12c2001 // indirect
 	golang.org/x/net v0.65.0 // indirect
 	golang.org/x/oauth2 v0.38.0 // indirect
-	golang.org/x/sys v0.51.0 // indirect
 	google.golang.org/protobuf v1.36.12 // indirect
 )
 

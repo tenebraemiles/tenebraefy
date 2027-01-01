@@ -3,6 +3,7 @@ package ui
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"html"
@@ -103,6 +104,7 @@ type Window struct {
 	browseGrid         bool
 
 	window         *qt.QMainWindow
+	splitter       *qt.QSplitter
 	sidebar        *qt.QListWidget
 	newPlaylistBtn *qt.QToolButton
 	search         *qt.QLineEdit
@@ -128,16 +130,20 @@ type Window struct {
 	queue *queuePanel
 	top   *topBar
 	tray  *tray
+	eq    *equalizerDialog
 
 	quitting         bool
 	shutDown         bool
 	restoredSession  bool
 	restoringSession bool
+	restoringLayout  bool
 	saveStateTimer   *qt.QTimer
 	periodicSave     *qt.QTimer
+	layoutSaveTimer  *qt.QTimer
 
 	lyrics            *lyricsView
 	coverView         *coverView
+	eqAction          *qt.QAction
 	toggleQueueAction *qt.QAction
 	songsAction       *qt.QAction
 	coverAction       *qt.QAction
@@ -292,6 +298,7 @@ func NewWindow(opts Options) *Window {
 	header.SetSortIndicatorShown(true)
 	header.SetSortIndicator(colNumber, qt.AscendingOrder)
 	header.OnSectionClicked(w.toggleSortColumn)
+	header.OnSectionResized(func(int, int, int) { w.scheduleSaveLayout() })
 	w.tracks.OnCellDoubleClicked(func(row, _ int) { w.playRow(row) })
 	w.tracks.OnCustomContextMenuRequested(func(pos *qt.QPoint) {
 		row := w.tracks.RowAt(pos.Y())
@@ -363,17 +370,18 @@ func NewWindow(opts Options) *Window {
 	rightLayout.AddWidget2(w.listing.QWidget, 1)
 	right.SetLayout(rightLayout.QLayout)
 
-	splitter := qt.NewQSplitter3(qt.Horizontal)
-	splitter.AddWidget(sidebarBox)
-	splitter.AddWidget(right)
-	splitter.SetStretchFactor(1, 1)
-	splitter.SetSizes([]int{250, 860})
+	w.splitter = qt.NewQSplitter3(qt.Horizontal)
+	w.splitter.AddWidget(sidebarBox)
+	w.splitter.AddWidget(right)
+	w.splitter.SetStretchFactor(1, 1)
+	w.splitter.SetSizes([]int{250, 860})
+	w.splitter.OnSplitterMoved(func(int, int) { w.scheduleSaveLayout() })
 
 	w.np = newNowPlaying(w)
 
 	central := qt.NewQWidget2()
 	layout := qt.NewQVBoxLayout2()
-	layout.AddWidget2(splitter.QWidget, 1)
+	layout.AddWidget2(w.splitter.QWidget, 1)
 	layout.AddWidget(w.np.widget)
 	central.SetLayout(layout.QLayout)
 	w.window.SetCentralWidget(central)
@@ -410,8 +418,14 @@ func NewWindow(opts Options) *Window {
 
 	settingsAction := newAction("&Settings…", "Ctrl+,", w.showSettings)
 	settingsAction.SetMenuRole(qt.QAction__PreferencesRole)
-	// Native KDE Color Scheme selector submenu (Breeze, Breeze Dark, Plasma schemes).
+	w.eqAction = newAction("&Equalizer…", "Ctrl+E", w.showEqualizer)
+	if ic := uiIcon("view-media-equalizer"); ic != nil && !ic.IsNull() {
+		w.eqAction.SetIcon(ic)
+	}
+	// Native KDE Color Scheme selector submenu (Breeze, Breeze Dark, Plasma schemes)
+	// or Windows Dark / Light / System Default submenu.
 	kf6.AddColorSchemeMenu(menu, w.window.QObject)
+	kf6.SetColorSchemeCallback(w.saveColorScheme)
 	menu.AddSeparator()
 
 	w.queue = newQueuePanel(w)
@@ -493,10 +507,14 @@ func NewWindow(opts Options) *Window {
 	addShortcut("Alt+Home", func() { w.openHome(true) })
 
 	w.tray = newTray(w)
-	if prefs, err := settings.Load(w.configDir); err == nil {
+	prefs, prefsErr := settings.Load(w.configDir)
+	w.eq = newEqualizerDialog(w, prefs.Equalizer)
+	w.np.eq.SetChecked(prefs.Equalizer.Enabled)
+	if prefsErr == nil {
 		w.tray.setEnabled(prefs.MinimizeToTray)
 		w.trackNotifications = prefs.TrackNotifications
 		w.setBrowseGrid(prefs.BrowseGridView, false)
+		w.restoreLayout(prefs)
 	}
 
 	// Show Home by default, populated with cached library, profile, and
@@ -530,6 +548,10 @@ func NewWindow(opts Options) *Window {
 	w.saveStateTimer.SetSingleShot(true)
 	w.saveStateTimer.OnTimeout(func() { w.savePlaybackSession(false) })
 
+	w.layoutSaveTimer = qt.NewQTimer2(w.window.QObject)
+	w.layoutSaveTimer.SetSingleShot(true)
+	w.layoutSaveTimer.OnTimeout(w.saveLayout)
+
 	w.periodicSave = qt.NewQTimer2(w.window.QObject)
 	w.periodicSave.SetInterval(10_000)
 	w.periodicSave.OnTimeout(func() {
@@ -541,13 +563,33 @@ func NewWindow(opts Options) *Window {
 
 	qt.QGuiApplication_SetQuitOnLastWindowClosed(false)
 
+	w.window.OnResizeEvent(func(super func(*qt.QResizeEvent), event *qt.QResizeEvent) {
+		super(event)
+		w.scheduleSaveLayout()
+	})
+	w.window.OnMoveEvent(func(super func(*qt.QMoveEvent), event *qt.QMoveEvent) {
+		super(event)
+		w.scheduleSaveLayout()
+	})
+
 	w.window.OnChangeEvent(func(super func(*qt.QEvent), event *qt.QEvent) {
 		super(event)
 		switch event.Type() {
 		case qt.QEvent__WindowStateChange:
 			w.tray.handleWindowStateChange()
+		case qt.QEvent__ThemeChange:
+			kf6.SyncSystemColorScheme()
+			if !w.themeRefreshPending && !w.quitting {
+				w.themeRefreshPending = true
+				mainthread.Start(func() {
+					w.themeRefreshPending = false
+					if !w.quitting {
+						w.refreshTheme()
+					}
+				})
+			}
 		case qt.QEvent__ApplicationPaletteChange, qt.QEvent__PaletteChange,
-			qt.QEvent__StyleChange, qt.QEvent__ThemeChange:
+			qt.QEvent__StyleChange:
 			if !w.themeRefreshPending && !w.quitting {
 				w.themeRefreshPending = true
 				mainthread.Start(func() {
@@ -596,6 +638,11 @@ func (w *Window) refreshTheme() {
 	if ic := uiIcon("view-media-playlist"); ic != nil && !ic.IsNull() {
 		w.toggleQueueAction.SetIcon(ic)
 	}
+	if w.eqAction != nil {
+		if ic := uiIcon("view-media-equalizer"); ic != nil && !ic.IsNull() {
+			w.eqAction.SetIcon(ic)
+		}
+	}
 	if ic := uiIcon("view-list-details"); ic != nil && !ic.IsNull() {
 		w.songsAction.SetIcon(ic)
 	}
@@ -616,6 +663,106 @@ func (w *Window) refreshTheme() {
 	w.followedArtistsPage.refreshIcons()
 	w.lyrics.refreshTheme()
 	w.queue.refreshTheme()
+	if w.eq != nil {
+		w.eq.refreshTheme()
+	}
+}
+
+func (w *Window) showEqualizer() {
+	if w.eq != nil {
+		w.eq.show()
+	}
+}
+
+func (w *Window) restoreLayout(prefs settings.Settings) {
+	w.restoringLayout = true
+	defer func() { w.restoringLayout = false }()
+
+	if prefs.ColorScheme != "" {
+		kf6.ApplyColorScheme(prefs.ColorScheme)
+		w.refreshTheme()
+	}
+	if prefs.WindowGeometry != "" {
+		if data, err := base64.StdEncoding.DecodeString(prefs.WindowGeometry); err == nil && len(data) > 0 {
+			w.window.RestoreGeometry(data)
+		}
+	}
+	if prefs.WindowState != "" {
+		if data, err := base64.StdEncoding.DecodeString(prefs.WindowState); err == nil && len(data) > 0 {
+			w.window.RestoreState(data)
+		}
+	}
+	if len(prefs.SplitterSizes) == 2 && prefs.SplitterSizes[0] > 0 && prefs.SplitterSizes[1] > 0 {
+		w.splitter.SetSizes(prefs.SplitterSizes)
+	}
+	if len(prefs.TrackColWidths) >= 4 {
+		header := w.tracks.HorizontalHeader()
+		if prefs.TrackColWidths[colArtist] >= 40 {
+			header.ResizeSection(colArtist, prefs.TrackColWidths[colArtist])
+		}
+		if prefs.TrackColWidths[colAlbum] >= 40 {
+			header.ResizeSection(colAlbum, prefs.TrackColWidths[colAlbum])
+		}
+	}
+	w.queue.applyColumnWidths(prefs.QueueColWidths)
+}
+
+func (w *Window) scheduleSaveLayout() {
+	if w.quitting || w.restoringLayout || w.layoutSaveTimer == nil {
+		return
+	}
+	w.layoutSaveTimer.Start(500)
+}
+
+func (w *Window) saveLayout() {
+	if w.configDir == "" || w.window == nil || w.splitter == nil {
+		return
+	}
+	if w.layoutSaveTimer != nil {
+		w.layoutSaveTimer.Stop()
+	}
+	prefs, err := settings.Load(w.configDir)
+	if err != nil {
+		return
+	}
+	if geom := w.window.SaveGeometry(); len(geom) > 0 {
+		prefs.WindowGeometry = base64.StdEncoding.EncodeToString(geom)
+	}
+	if state := w.window.SaveState(); len(state) > 0 {
+		prefs.WindowState = base64.StdEncoding.EncodeToString(state)
+	}
+	if sizes := w.splitter.Sizes(); len(sizes) == 2 && sizes[0] > 0 && sizes[1] > 0 {
+		prefs.SplitterSizes = sizes
+	}
+	header := w.tracks.HorizontalHeader()
+	prefs.TrackColWidths = []int{
+		header.SectionSize(colNumber),
+		header.SectionSize(colTitle),
+		header.SectionSize(colArtist),
+		header.SectionSize(colAlbum),
+		header.SectionSize(colDuration),
+	}
+	prefs.QueueColWidths = w.queue.columnWidths()
+	if err := settings.Save(w.configDir, prefs); err != nil {
+		w.log.Warn("saving window layout", "error", err)
+	}
+}
+
+func (w *Window) saveColorScheme(scheme string) {
+	if w.restoringLayout || w.configDir == "" {
+		return
+	}
+	prefs, err := settings.Load(w.configDir)
+	if err != nil {
+		return
+	}
+	if prefs.ColorScheme == scheme {
+		return
+	}
+	prefs.ColorScheme = scheme
+	if err := settings.Save(w.configDir, prefs); err != nil {
+		w.log.Warn("saving color scheme", "error", err)
+	}
 }
 
 func (w *Window) refreshSidebarIcons() {
@@ -649,6 +796,14 @@ func (w *Window) shutdown() {
 	w.quitting = true
 	w.saveStateTimer.Stop()
 	w.periodicSave.Stop()
+	if w.layoutSaveTimer != nil {
+		w.layoutSaveTimer.Stop()
+	}
+	w.saveLayout()
+	if w.eq != nil {
+		w.eq.persist()
+		w.eq.dlg.Hide()
+	}
 	w.savePlaybackSession(true)
 	w.engineGen++
 	w.cancelViewPoll()
@@ -679,6 +834,7 @@ func (w *Window) quit() {
 
 func (w *Window) Show() {
 	w.window.Show()
+	kf6.SyncWindowTitleBar(w.window.QWidget)
 	w.startEngine()
 }
 
@@ -1420,7 +1576,14 @@ func (w *Window) savePlaybackSession(syncNow bool) {
 		if pq != nil {
 			sess.ContextURI = pq.ContextURI
 			sess.Shuffle = pq.Shuffle
-			sess.Queue = pq
+			// Cap persisted upcoming tracks to what the Playing Now panel
+			// renders so playback.json stays compact and loads instantly on
+			// startup even for huge playlists.
+			savedQueue := *pq
+			if len(savedQueue.Next) > maxQueueDisplayTracks {
+				savedQueue.Next = savedQueue.Next[:maxQueueDisplayTracks]
+			}
+			sess.Queue = &savedQueue
 			if len(pq.Queued) > 0 {
 				sess.QueuedURIs = make([]string, 0, len(pq.Queued))
 				for _, t := range pq.Queued {

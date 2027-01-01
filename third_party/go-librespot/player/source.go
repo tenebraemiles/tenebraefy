@@ -48,6 +48,8 @@ type SwitchingAudioSource struct {
 	fadeTotal        int       // samples of tail at fade start, gain ramp length
 	fadePos          int       // samples of tail already mixed
 	scratch          []float32 // reusable buffer for fill and fade-in reads
+
+	eq *Equalizer
 }
 
 // NewSwitchingAudioSource creates an audio source that switches seamlessly
@@ -117,15 +119,25 @@ func (s *SwitchingAudioSource) Done() <-chan struct{} {
 	return s.done
 }
 
+func (s *SwitchingAudioSource) SetEqualizer(eq *Equalizer) {
+	s.cond.L.Lock()
+	defer s.cond.L.Unlock()
+	s.eq = eq
+}
+
 func (s *SwitchingAudioSource) Read(p []float32) (n int, err error) {
 	s.cond.L.Lock()
 	defer s.cond.L.Unlock()
 
 	if s.crossfadeSamples == 0 || s.primaryDeclinesCrossfade() {
-		return s.readDirect(p)
+		n, err = s.readDirect(p)
+	} else {
+		n, err = s.readCrossfade(p)
 	}
-
-	return s.readCrossfade(p)
+	if n > 0 && s.eq != nil {
+		s.eq.Process(p[:n])
+	}
+	return n, err
 }
 
 // uncrossfadable is implemented by a source whose tail has to be heard in full.
@@ -415,6 +427,9 @@ func (s *SwitchingAudioSource) SetPositionMs(pos int64) error {
 	// remains of the previous track are dropped and buffering restarts at
 	// the new position.
 	s.resetCrossfade()
+	if s.eq != nil {
+		s.eq.Reset()
+	}
 
 	if err := s.source[s.which].SetPositionMs(pos); err != nil {
 		return err

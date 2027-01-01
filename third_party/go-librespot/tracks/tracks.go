@@ -2,6 +2,8 @@ package tracks
 
 import (
 	"context"
+	crand "crypto/rand"
+	"encoding/binary"
 	"fmt"
 	"maps"
 	"slices"
@@ -13,6 +15,19 @@ import (
 	"golang.org/x/exp/rand"
 	"google.golang.org/protobuf/proto"
 )
+
+// newShuffleSeed returns a fresh non-zero cryptographically random seed so
+// every shuffle (and every new playlist) produces a different order instead of
+// repeating golang.org/x/exp/rand's unseeded default sequence.
+func newShuffleSeed() uint64 {
+	var b [8]byte
+	if _, err := crand.Read(b[:]); err == nil {
+		if s := binary.LittleEndian.Uint64(b[:]); s != 0 {
+			return s
+		}
+	}
+	return uint64(time.Now().UnixNano()) | 1
+}
 
 type ContextResolver interface {
 	librespot.PageResolver[*connectpb.ContextTrack]
@@ -507,7 +522,7 @@ func (tl *List) ToggleShuffle(ctx context.Context, shuffle bool) error {
 		cancel()
 
 		// generate new seed and use it to shuffle
-		tl.shuffleSeed = rand.Uint64() + 1
+		tl.shuffleSeed = newShuffleSeed()
 		tl.tracks.shuffle(rand.New(rand.NewSource(tl.shuffleSeed)))
 
 		// move current track to first

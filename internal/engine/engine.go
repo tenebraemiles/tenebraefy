@@ -18,6 +18,7 @@ import (
 
 	"github.com/devgianlu/go-librespot/daemon"
 	"github.com/devgianlu/go-librespot/mpris"
+	"github.com/devgianlu/go-librespot/player"
 	"github.com/devgianlu/go-librespot/spclient"
 
 	"github.com/tenebraemiles/tenebraefy/internal/model"
@@ -43,6 +44,7 @@ type Options struct {
 	NormalisationAlbumGain bool
 	CrossfadeMs            int
 	DisableAutoplay        bool
+	Equalizer              player.EqualizerConfig
 	Log                    *slog.Logger
 }
 
@@ -109,6 +111,7 @@ func New(opts Options) (*Engine, error) {
 		StateStore:  store,
 		APIServer:   b,
 		MediaPlayer: mediaPlayer,
+		Equalizer:   opts.Equalizer,
 	})
 	if err != nil {
 		return nil, err
@@ -370,6 +373,14 @@ func (e *Engine) StreamQuality(ctx context.Context) (StreamQuality, error) {
 
 // SetStreamQuality sets the preferred bitrate in kbps. The track playing
 // keeps its quality; the next one uses the new one.
+// SetEqualizer updates the live 10-band DSP equalizer immediately without
+// interrupting or reconnecting playback.
+func (e *Engine) SetEqualizer(cfg player.EqualizerConfig) {
+	if e != nil && e.app != nil {
+		e.app.SetEqualizer(cfg)
+	}
+}
+
 func (e *Engine) SetStreamQuality(ctx context.Context, bitrate int) error {
 	_, err := e.call(ctx, daemon.ApiRequestTypeSetStreamQuality, bitrate)
 	return err

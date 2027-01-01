@@ -41,6 +41,8 @@ type nowPlaying struct {
 	queue *qt.QToolButton
 	// devices opens a popup menu of available Spotify Connect devices.
 	devices *qt.QToolButton
+	// eq opens the 10-band audio equalizer dialog (highlighted while active).
+	eq *qt.QToolButton
 	// songs, coverView and lyrics switch the middle panel between the song
 	// list, the album cover and the lyrics; the window gives them its view
 	// actions.
@@ -179,8 +181,20 @@ func newNowPlaying(w *Window) *nowPlaying {
 	np.devices.SetIconSize(iconSize18)
 	np.devices.SetToolTip("Spotify Connect devices")
 	np.devices.OnClicked(w.showDevicesMenu)
+	np.eq = qt.NewQToolButton2()
+	setThemeIcon(np.eq, "view-media-equalizer", "EQ")
+	np.eq.SetIconSize(iconSize18)
+	np.eq.SetCheckable(true)
+	np.eq.SetToolTip("Equalizer (Ctrl+E)")
+	np.eq.OnClicked(func() {
+		w.showEqualizer()
+		// Keep checked state synced to whether EQ DSP is actually enabled.
+		if w.eq != nil {
+			np.eq.SetChecked(w.eq.isEnabled())
+		}
+	})
 	np.queue = qt.NewQToolButton2()
-	for _, b := range []*qt.QToolButton{np.songs, np.coverView, np.lyrics, np.devices, np.queue} {
+	for _, b := range []*qt.QToolButton{np.songs, np.coverView, np.lyrics, np.eq, np.devices, np.queue} {
 		b.SetAutoRaise(true)
 	}
 
@@ -199,6 +213,7 @@ func newNowPlaying(w *Window) *nowPlaying {
 	rightLayout.SetContentsMargins(0, 0, 0, 0)
 	rightLayout.AddWidget(np.repeat.QWidget)
 	rightLayout.AddStretch()
+	rightLayout.AddWidget(np.eq.QWidget)
 	rightLayout.AddWidget(np.devices.QWidget)
 	rightLayout.AddWidget(np.queue.QWidget)
 	right.SetLayout(rightLayout.QLayout)
@@ -317,6 +332,7 @@ func (np *nowPlaying) refreshIcons() {
 	setThemeIcon(np.prev, "media-skip-backward", "⏮")
 	setThemeIcon(np.next, "media-skip-forward", "⏭")
 	setThemeIcon(np.shuffle, "media-playlist-shuffle", "Shuffle")
+	setThemeIcon(np.eq, "view-media-equalizer", "EQ")
 	setThemeIcon(np.devices, "audio-speakers", "Devices")
 	np.updatePlayIcon()
 	np.updateVolumeIcon(np.volume.Value())

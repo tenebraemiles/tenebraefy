@@ -83,6 +83,20 @@ func AddColorSchemeMenu(menu *qt.QMenu, parent *qt.QObject) {
 	C.kf6_add_color_scheme_menu(menu.UnsafePointer(), p)
 }
 
+// SetColorSchemeCallback is a no-op on KDE Plasma because KColorSchemeManager
+// manages and persists its own scheme selection.
+func SetColorSchemeCallback(func(string)) {}
+
+// ApplyColorScheme is a no-op on KDE Plasma.
+func ApplyColorScheme(string) {}
+
+// SyncSystemColorScheme is a no-op on KDE Plasma.
+func SyncSystemColorScheme() {}
+
+// SyncWindowTitleBar is a no-op on KDE Plasma (KWin handles window decoration
+// colors natively).
+func SyncWindowTitleBar(*qt.QWidget) {}
+
 // ShowAboutDialog opens KDE's native KAboutApplicationDialog.
 func ShowAboutDialog(parent *qt.QWidget) {
 	var p unsafe.Pointer

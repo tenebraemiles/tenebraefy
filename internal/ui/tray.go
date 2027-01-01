@@ -16,9 +16,10 @@ import (
 // toggles the window, middle-click toggles play/pause, and scrolling adjusts
 // volume.
 type tray struct {
-	w    *Window
-	menu *qt.QMenu
-	sni  *kf6.StatusNotifierItem
+	w            *Window
+	menu         *qt.QMenu
+	toggleAction *qt.QAction
+	sni          *kf6.StatusNotifierItem
 
 	// enabled is set while minimizing or closing hides the window to the tray.
 	enabled bool
@@ -31,7 +32,9 @@ func newTray(w *Window) *tray {
 	t := &tray{w: w}
 
 	t.menu = qt.NewQMenu(w.window.QWidget)
-	t.menu.AddActionWithText("&Show Tenebraefy").OnTriggered(t.restore)
+	t.toggleAction = t.menu.AddActionWithText("&Hide Tenebraefy")
+	t.toggleAction.OnTriggered(t.toggleWindow)
+	t.menu.OnAboutToShow(t.syncToggleAction)
 	t.menu.AddSeparator()
 	t.menu.AddActionWithText("&Play/Pause").OnTriggered(w.playPause)
 	t.menu.AddActionWithText("&Next").OnTriggered(func() { w.command((*engine.Engine).Next) })
@@ -40,6 +43,17 @@ func newTray(w *Window) *tray {
 	t.menu.AddActionWithText("&Quit").OnTriggered(w.quit)
 
 	return t
+}
+
+func (t *tray) syncToggleAction() {
+	if t == nil || t.toggleAction == nil {
+		return
+	}
+	if t.w.window.IsVisible() && !t.w.window.IsMinimized() {
+		t.toggleAction.SetText("&Hide Tenebraefy")
+	} else {
+		t.toggleAction.SetText("&Show Tenebraefy")
+	}
 }
 
 // handleWindowStateChange hides the window to the tray when minimized.
@@ -106,6 +120,7 @@ func (t *tray) hide() {
 // the first time so the user knows playback continues.
 func (t *tray) hideWindow() {
 	t.w.window.Hide()
+	t.syncToggleAction()
 	if !t.told {
 		t.told = true
 		body := "Music keeps playing in the system tray. Click the tray icon to show the window, middle-click to play/pause, or scroll to adjust volume."
@@ -131,6 +146,7 @@ func (t *tray) restore() {
 	t.w.window.Show()
 	t.w.window.Raise()
 	t.w.window.ActivateWindow()
+	t.syncToggleAction()
 }
 
 // toggleWindow hides the window to the tray if it is showing, and shows it
