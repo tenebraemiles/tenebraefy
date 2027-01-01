@@ -109,7 +109,7 @@ func (p *AppPlayer) handlePlayQueue(req ApiRequest) (any, error) {
 					}
 				}
 
-				p.scheduleMetaSweep(missing, "play queue")
+				p.schedulePriorityMetaFetch(missing, "play queue")
 				reply.done(resp, nil)
 			}}
 		},

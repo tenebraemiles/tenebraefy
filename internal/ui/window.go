@@ -770,6 +770,9 @@ func (w *Window) handleEvent(ev *daemon.ApiEvent) {
 	case daemon.ApiEventTypeMetadata:
 		w.restoringSession = false
 		w.syncTrackViews()
+		if w.np.track.URI != "" {
+			w.queue.setCurrentTrack(w.np.track)
+		}
 		if w.libStore != nil && w.username != "" && w.np.track.URI != "" {
 			store, user, tr := w.libStore, w.username, w.np.track
 			go func() { _ = store.RecordRecentTrack(user, tr) }()
@@ -795,7 +798,7 @@ func (w *Window) handleEvent(ev *daemon.ApiEvent) {
 	}
 
 	switch ev.Type {
-	case daemon.ApiEventTypePlaybackReady, daemon.ApiEventTypeMetadata, daemon.ApiEventTypePlaying,
+	case daemon.ApiEventTypePlaybackReady, daemon.ApiEventTypeMetadata,
 		daemon.ApiEventTypeStopped, daemon.ApiEventTypeShuffleContext, daemon.ApiEventTypeInactive:
 		w.queue.refresh()
 	}

@@ -275,6 +275,10 @@ type metaFetcher struct {
 	// runs re-arms itself rather than starting another.
 	inFlight atomic.Bool
 
+	// queueInFlight single-flights the priority head fetch for the Playing Now
+	// queue so it never stalls behind slow full-context background sweeps.
+	queueInFlight atomic.Bool
+
 	sweeps metaSweepQueue
 }
 
@@ -636,6 +640,40 @@ func effectiveMetaMaxTracks(configured int) int {
 		return configured
 	}
 	return defaultMetaMaxTracks
+}
+
+// schedulePriorityMetaFetch resolves the immediate head of uris (up to one
+// batch of maxMetaBatch) right away without waiting behind slow background
+// full-context sweeps, and hands any remaining tail to scheduleMetaSweep.
+func (p *AppPlayer) schedulePriorityMetaFetch(uris []string, label string) {
+	if p.meta == nil || len(uris) == 0 {
+		return
+	}
+
+	headLen := min(len(uris), maxMetaBatch)
+	head := uris[:headLen]
+	tail := uris[headLen:]
+
+	if p.meta.queueInFlight.CompareAndSwap(false, true) {
+		p.goDetached(metaFetchTimeout, func(ctx context.Context) {
+			defer p.meta.queueInFlight.Store(false)
+
+			missing := p.meta.cache.missing(head)
+			if len(missing) == 0 {
+				return
+			}
+			cached, err := p.meta.fetchBatch(ctx, missing)
+			if err != nil {
+				p.app.log.WithError(err).Debugf("priority metadata fetch failed for %s", label)
+				return
+			}
+			p.app.log.Debugf("priority-fetched metadata for %d/%d tracks in %s", cached, len(missing), label)
+		})
+	}
+
+	if len(tail) > 0 {
+		p.scheduleMetaSweep(tail, label)
+	}
 }
 
 // scheduleMetaSweep resolves metadata for the given track URIs detached from

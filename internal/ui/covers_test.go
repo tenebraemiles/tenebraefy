@@ -218,3 +218,25 @@ func TestSecurityURLValidatorsAndLyricsCache(t *testing.T) {
 		t.Error("expected u3 hit")
 	}
 }
+
+func TestQueueFastHelpers(t *testing.T) {
+	if d0, d4 := queuePollDelay(0), queuePollDelay(4); d0 >= d4 {
+		t.Errorf("expected progressive poll delay, got attempt0=%v attempt4=%v", d0, d4)
+	}
+
+	a := []model.Track{{URI: "spotify:track:1", Name: ""}, {URI: "spotify:track:2", Name: ""}}
+	b := []model.Track{{URI: "spotify:track:1", Name: "Song 1"}, {URI: "spotify:track:2", Name: "Song 2"}}
+	if !sameTrackURIs(a, b) {
+		t.Error("sameTrackURIs returned false for matching URIs")
+	}
+
+	q := &queuePanel{w: &Window{rawTracks: b}}
+	pq := &model.PlayQueue{
+		Current: &model.Track{URI: "spotify:track:1"},
+		Next:    []model.Track{{URI: "spotify:track:2"}},
+	}
+	q.hydrateFromLocal(pq)
+	if pq.Current.Name != "Song 1" || pq.Next[0].Name != "Song 2" {
+		t.Errorf("hydrateFromLocal did not fill metadata: current=%+v next=%+v", pq.Current, pq.Next)
+	}
+}

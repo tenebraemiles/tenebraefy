@@ -24,8 +24,8 @@ const (
 
 const (
 	// queueRefreshDelay coalesces the bursts of events a track change produces
-	// into a single refresh.
-	queueRefreshDelay = 200 * time.Millisecond
+	// into a single refresh without adding noticeable lag.
+	queueRefreshDelay = 60 * time.Millisecond
 	queueCoverSize    = 44
 )
 
@@ -452,7 +452,7 @@ func (q *queuePanel) fetch() {
 				return
 			}
 
-			timer := time.NewTimer(tracksPollInterval)
+			timer := time.NewTimer(queuePollDelay(attempt))
 			select {
 			case <-pollCtx.Done():
 				timer.Stop()
@@ -463,11 +463,34 @@ func (q *queuePanel) fetch() {
 	}()
 }
 
-// show replaces the panel contents with queue, keeping the scroll position.
+// queuePollDelay uses short initial intervals so the Playing Now panel updates
+// as soon as the daemon's fast-path metadata batch arrives, then backs off to
+// 1 s for long background tail sweeps.
+func queuePollDelay(attempt int) time.Duration {
+	switch attempt {
+	case 0:
+		return 120 * time.Millisecond
+	case 1:
+		return 200 * time.Millisecond
+	case 2:
+		return 350 * time.Millisecond
+	case 3:
+		return 600 * time.Millisecond
+	default:
+		return tracksPollInterval
+	}
+}
+
+// show replaces or updates the panel contents with queue, keeping the scroll
+// position and updating existing tree rows in-place when only metadata filled in.
 func (q *queuePanel) show(queue *model.PlayQueue) {
+	if queue != nil {
+		q.hydrateFromLocal(queue)
+	}
 	if samePlayQueue(q.last, queue) {
 		return
 	}
+	prev := q.last
 	q.last = queue
 
 	if queue == nil || queue.Current == nil {
@@ -488,11 +511,6 @@ func (q *queuePanel) show(queue *model.PlayQueue) {
 		q.tree.SetUpdatesEnabled(true)
 	}()
 
-	q.queuedTree.Clear()
-	q.tree.Clear()
-	clear(q.queuedTracks)
-	clear(q.nextTracks)
-
 	pal := q.tree.Palette()
 	mutedBrush := qt.NewQBrush3(pal.ColorWithCr(qt.QPalette__PlaceholderText))
 	defer mutedBrush.Delete()
@@ -500,15 +518,21 @@ func (q *queuePanel) show(queue *model.PlayQueue) {
 	hasQueued := len(queue.Queued) > 0
 	hasNext := len(queue.Next) > 0 || !queue.Complete
 
+	var prevQueued, prevNext []model.Track
+	prevComplete := true
+	if prev != nil {
+		prevQueued = prev.Queued
+		prevNext = prev.Next
+		prevComplete = prev.Complete
+	}
+
 	q.queuedSection.SetVisible(hasQueued)
 	if hasQueued {
 		q.queuedHeading.SetText(fmt.Sprintf("NEXT IN QUEUE (%d)", len(queue.Queued)))
 		// Show column header on the queued list only when there is no "Next from"
 		// list below it, so columns remain resizable without duplicating headers.
 		q.queuedTree.SetHeaderHidden(hasNext)
-		for _, t := range queue.Queued {
-			q.addTrackTo(q.queuedTree, q.queuedTracks, t, mutedBrush)
-		}
+		q.syncTrackTree(q.queuedTree, q.queuedTracks, prevQueued, queue.Queued, true, true, mutedBrush)
 		if hasNext {
 			const rowH = 28
 			h := min(len(queue.Queued)*rowH+4, 132)
@@ -518,6 +542,9 @@ func (q *queuePanel) show(queue *model.PlayQueue) {
 			q.queuedTree.SetMinimumHeight(0)
 			q.queuedTree.SetMaximumHeight(16777215)
 		}
+	} else if len(prevQueued) > 0 {
+		q.queuedTree.Clear()
+		clear(q.queuedTracks)
 	}
 
 	q.nextSection.SetVisible(hasNext)
@@ -526,17 +553,10 @@ func (q *queuePanel) show(queue *model.PlayQueue) {
 		q.nextHeading.SetText(heading)
 		q.nextHeading.SetToolTip(heading)
 		q.shuffleBadge.SetVisible(queue.Shuffle)
-		for _, t := range queue.Next {
-			q.addTrackTo(q.tree, q.nextTracks, t, mutedBrush)
-		}
-		if !queue.Complete {
-			more := qt.NewQTreeWidgetItem2([]string{"More tracks load as playback continues…"})
-			more.SetFlags(qt.ItemIsEnabled)
-			more.SetFont(queueColTitle, q.italicFont)
-			more.SetForeground(queueColTitle, mutedBrush)
-			q.tree.AddTopLevelItem(more)
-			more.SetFirstColumnSpanned(true)
-		}
+		q.syncTrackTree(q.tree, q.nextTracks, prevNext, queue.Next, queue.Complete, prevComplete, mutedBrush)
+	} else if len(prevNext) > 0 || !prevComplete {
+		q.tree.Clear()
+		clear(q.nextTracks)
 	}
 
 	if hasQueued || hasNext {
@@ -545,6 +565,147 @@ func (q *queuePanel) show(queue *model.PlayQueue) {
 	} else {
 		q.stack.SetCurrentWidget(q.empty.QWidget)
 	}
+}
+
+// syncTrackTree updates rows in-place when the URI order is unchanged, or
+// rebuilds the tree when tracks were added, removed, or reordered.
+func (q *queuePanel) syncTrackTree(tree *qt.QTreeWidget, trackMap map[int]model.Track, prev, next []model.Track, complete, prevComplete bool, mutedBrush *qt.QBrush) {
+	expectedCount := len(next)
+	if !complete {
+		expectedCount++
+	}
+	if sameTrackURIs(prev, next) && complete == prevComplete && tree.TopLevelItemCount() == expectedCount {
+		for i, t := range next {
+			if sameTrackRow(prev[i], t) {
+				continue
+			}
+			item := tree.TopLevelItem(i)
+			if item == nil {
+				continue
+			}
+			name, duration := formatQueueRow(t)
+			item.SetText(queueColTitle, name)
+			item.SetText(queueColArtist, t.ArtistNames())
+			item.SetText(queueColDuration, duration)
+			trackMap[i] = t
+		}
+		return
+	}
+
+	tree.Clear()
+	clear(trackMap)
+	for _, t := range next {
+		q.addTrackTo(tree, trackMap, t, mutedBrush)
+	}
+	if !complete {
+		more := qt.NewQTreeWidgetItem2([]string{"More tracks load as playback continues…"})
+		more.SetFlags(qt.ItemIsEnabled)
+		more.SetFont(queueColTitle, q.italicFont)
+		more.SetForeground(queueColTitle, mutedBrush)
+		tree.AddTopLevelItem(more)
+		more.SetFirstColumnSpanned(true)
+	}
+}
+
+// hydrateFromLocal fills in any tracks whose metadata has not been resolved by
+// the daemon yet using tracks already loaded in the UI (active playlist, Home,
+// Search, Album, or Artist views), eliminating "..." placeholders on start.
+func (q *queuePanel) hydrateFromLocal(queue *model.PlayQueue) {
+	needsLookup := queue.Current != nil && queue.Current.Name == ""
+	if !needsLookup {
+		for _, t := range queue.Queued {
+			if t.Name == "" {
+				needsLookup = true
+				break
+			}
+		}
+	}
+	if !needsLookup {
+		for _, t := range queue.Next {
+			if t.Name == "" {
+				needsLookup = true
+				break
+			}
+		}
+	}
+	if !needsLookup {
+		return
+	}
+
+	known := make(map[string]model.Track, len(q.w.rawTracks)+32)
+	addSlice := func(tracks []model.Track) {
+		for _, t := range tracks {
+			if t.URI != "" && t.Name != "" {
+				if _, ok := known[t.URI]; !ok {
+					known[t.URI] = t
+				}
+			}
+		}
+	}
+	if q.w.np != nil && q.w.np.track.URI != "" && q.w.np.track.Name != "" {
+		known[q.w.np.track.URI] = q.w.np.track
+	}
+	addSlice(q.w.rawTracks)
+	if q.w.homePage != nil {
+		addSlice(q.w.homePage.recentTracks)
+		addSlice(q.w.homePage.topTracks)
+	}
+	if q.w.albumPage != nil && q.w.albumPage.detail != nil {
+		addSlice(q.w.albumPage.detail.Tracks)
+	}
+	if q.w.artistPage != nil && q.w.artistPage.detail != nil {
+		addSlice(q.w.artistPage.detail.TopTracks)
+	}
+	if q.w.searchPage != nil && q.w.searchPage.results != nil {
+		addSlice(q.w.searchPage.results.Tracks)
+	}
+	if len(known) == 0 {
+		return
+	}
+
+	if queue.Current != nil && queue.Current.Name == "" {
+		if t, ok := known[queue.Current.URI]; ok {
+			cp := t
+			queue.Current = &cp
+		}
+	}
+	for i := range queue.Queued {
+		if queue.Queued[i].Name == "" {
+			if t, ok := known[queue.Queued[i].URI]; ok {
+				queue.Queued[i] = t
+			}
+		}
+	}
+	for i := range queue.Next {
+		if queue.Next[i].Name == "" {
+			if t, ok := known[queue.Next[i].URI]; ok {
+				queue.Next[i] = t
+			}
+		}
+	}
+}
+
+func formatQueueRow(t model.Track) (name, duration string) {
+	name = t.Name
+	if name == "" {
+		name = "…"
+	}
+	if t.DurationMs > 0 {
+		duration = formatDuration(t.DurationMs)
+	}
+	return name, duration
+}
+
+func sameTrackURIs(a, b []model.Track) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i].URI != b[i].URI {
+			return false
+		}
+	}
+	return true
 }
 
 func (q *queuePanel) contextName(queue *model.PlayQueue) string {
@@ -560,13 +721,7 @@ func (q *queuePanel) contextName(queue *model.PlayQueue) string {
 }
 
 func (q *queuePanel) addTrackTo(tree *qt.QTreeWidget, trackMap map[int]model.Track, t model.Track, mutedBrush *qt.QBrush) *qt.QTreeWidgetItem {
-	name, duration := t.Name, ""
-	if name == "" {
-		name = "…"
-	}
-	if t.DurationMs > 0 {
-		duration = formatDuration(t.DurationMs)
-	}
+	name, duration := formatQueueRow(t)
 
 	item := qt.NewQTreeWidgetItem2([]string{name, t.ArtistNames(), duration})
 	v := qt.NewQVariant14(t.URI)
