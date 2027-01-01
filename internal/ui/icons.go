@@ -101,20 +101,14 @@ func uiHighlightCheckedIcon(name string) *qt.QIcon {
 }
 
 func buildFallbackIcon(name string, fg, disFg, selFg *qt.QColor, highlightWhenChecked bool) *qt.QIcon {
+	// QPixmap_FromImage already attaches a GoGC finalizer in MIQT, so do not
+	// call Delete() on these pixmaps (doing so causes a double-free on GC).
 	normalPix := renderFallbackPixmap(name, fg, false)
 	if normalPix == nil {
 		return nil
 	}
-	defer normalPix.Delete()
-
 	disabledPix := renderFallbackPixmap(name, disFg, true)
-	if disabledPix != nil {
-		defer disabledPix.Delete()
-	}
 	selectedPix := renderFallbackPixmap(name, selFg, false)
-	if selectedPix != nil {
-		defer selectedPix.Delete()
-	}
 
 	ic := qt.NewQIcon()
 	if highlightWhenChecked {
