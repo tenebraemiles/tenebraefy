@@ -12,7 +12,9 @@
         mingw-w64-ucrt-x86_64-flac mingw-w64-ucrt-x86_64-mpg123
 #>
 param(
-    [string]$Version = $env:VERSION
+    [string]$Version = $env:VERSION,
+    [ValidateSet("all", "portable", "installer")]
+    [string]$Target = "all"
 )
 
 $ErrorActionPreference = "Stop"
@@ -94,60 +96,72 @@ $Ldd = Get-Command ldd -ErrorAction SilentlyContinue
 if ($Ldd) {
     $MsysRoot = (Split-Path (Split-Path $Ldd.Source -Parent) -Parent).ToLowerInvariant()
     $Scanned = @{}
-    do {
-        $CopiedAny = $false
-        $Binaries = Get-ChildItem -Path $StageDir -Recurse -File | Where-Object { $_.Extension -in @('.exe', '.dll') }
-        foreach ($bin in $Binaries) {
-            if ($Scanned.ContainsKey($bin.FullName)) { continue }
-            $Scanned[$bin.FullName] = $true
-            $Deps = & $Ldd.Source $bin.FullName 2>$null
-            foreach ($line in $Deps) {
-                if ($line -match '=>\s+([^\s]+)\s+\(') {
-                    $dllPath = $Matches[1]
-                    if ($dllPath -match '^/([a-zA-Z])/(.*)$') {
-                        $dllPath = "$($Matches[1].ToUpper()):\$($Matches[2] -replace '/', '\')"
-                    }
-                    if ((Test-Path $dllPath) -and ($dllPath.ToLowerInvariant().StartsWith($MsysRoot) -or $dllPath -match 'ucrt64|mingw64')) {
-                        $dest = Join-Path $StageDir (Split-Path $dllPath -Leaf)
-                        if (-not (Test-Path $dest)) {
-                            Copy-Item $dllPath $dest
-                            $CopiedAny = $true
+    $PrevEAP = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+        do {
+            $CopiedAny = $false
+            $Binaries = Get-ChildItem -Path $StageDir -Recurse -File | Where-Object { $_.Extension -in @('.exe', '.dll') }
+            foreach ($bin in $Binaries) {
+                if ($Scanned.ContainsKey($bin.FullName)) { continue }
+                $Scanned[$bin.FullName] = $true
+                $Deps = & $Ldd.Source $bin.FullName 2>$null
+                foreach ($line in $Deps) {
+                    if ($line -match '=>\s+([^\s]+)\s+\(') {
+                        $dllPath = $Matches[1]
+                        if ($dllPath -match '^/([a-zA-Z])/(.*)$') {
+                            $dllPath = "$($Matches[1].ToUpper()):\$($Matches[2] -replace '/', '\')"
+                        }
+                        if ((Test-Path $dllPath) -and ($dllPath.ToLowerInvariant().StartsWith($MsysRoot) -or $dllPath -match 'ucrt64|mingw64')) {
+                            $dest = Join-Path $StageDir (Split-Path $dllPath -Leaf)
+                            if (-not (Test-Path $dest)) {
+                                Copy-Item $dllPath $dest
+                                $CopiedAny = $true
+                            }
                         }
                     }
                 }
             }
-        }
-    } while ($CopiedAny)
+        } while ($CopiedAny)
+    } finally {
+        $ErrorActionPreference = $PrevEAP
+    }
 }
 
 Copy-Item (Join-Path $RepoRoot "LICENSE") (Join-Path $StageDir "LICENSE.txt")
 Copy-Item (Join-Path $RepoRoot "THIRD-PARTY-NOTICES.md") (Join-Path $StageDir "THIRD-PARTY-NOTICES.md")
 Copy-Item (Join-Path $RepoRoot "README.md") (Join-Path $StageDir "README.md")
 
-Write-Host "Creating portable ZIP: $ZipPath..."
-Compress-Archive -Path (Join-Path $StageDir "*") -DestinationPath $ZipPath -Force
-Write-Host "Portable ZIP ready: $ZipPath"
+if ($Target -in @("all", "portable")) {
+    Write-Host "Creating portable ZIP: $ZipPath..."
+    Compress-Archive -Path (Join-Path $StageDir "*") -DestinationPath $ZipPath -Force
+    Write-Host "Portable ZIP ready: $ZipPath"
+}
 
-# Build Windows 11 Installer (.exe) with Inno Setup when ISCC is available.
-$Iscc = Get-Command iscc -ErrorAction SilentlyContinue
-if (-not $Iscc) {
-    foreach ($candidate in @(
-        "C:\Program Files (x86)\Inno Setup 6\ISCC.exe",
-        "C:\Program Files\Inno Setup 6\ISCC.exe"
-    )) {
-        if (Test-Path $candidate) {
-            $Iscc = Get-Item $candidate
-            break
+# Build Windows 11 Installer (.exe) with Inno Setup.
+if ($Target -in @("all", "installer")) {
+    $Iscc = Get-Command iscc -ErrorAction SilentlyContinue
+    if (-not $Iscc) {
+        foreach ($candidate in @(
+            "C:\Program Files (x86)\Inno Setup 6\ISCC.exe",
+            "C:\Program Files\Inno Setup 6\ISCC.exe"
+        )) {
+            if (Test-Path $candidate) {
+                $Iscc = Get-Item $candidate
+                break
+            }
         }
     }
-}
-if ($Iscc) {
-    $IsccPath = if ($Iscc.PSObject.Properties['Source']) { $Iscc.Source } else { $Iscc.FullName }
-    $IssFile = Join-Path $RepoRoot "packaging/windows/tenebraefy.iss"
-    Write-Host "Building Windows installer with $IsccPath..."
-    & $IsccPath "/DAppVersion=$Version" "/DSourceDir=$StageDir" "/DOutputDir=$DistDir" $IssFile
-    if ($LASTEXITCODE -ne 0) { throw "ISCC failed with exit code $LASTEXITCODE" }
-    Write-Host "Installer ready: $(Join-Path $DistDir "Tenebraefy-$Version-windows-x86_64-setup.exe")"
-} else {
-    Write-Warning "Inno Setup (ISCC.exe) not found; skipping Windows installer build."
+    if ($Iscc) {
+        $IsccPath = if ($Iscc.PSObject.Properties['Source']) { $Iscc.Source } else { $Iscc.FullName }
+        $IssFile = Join-Path $RepoRoot "packaging/windows/tenebraefy.iss"
+        Write-Host "Building Windows installer with $IsccPath..."
+        & $IsccPath "/DAppVersion=$Version" "/DSourceDir=$StageDir" "/DOutputDir=$DistDir" $IssFile
+        if ($LASTEXITCODE -ne 0) { throw "ISCC failed with exit code $LASTEXITCODE" }
+        Write-Host "Installer ready: $(Join-Path $DistDir "Tenebraefy-$Version-windows-x86_64-setup.exe")"
+    } elseif ($Target -eq "installer") {
+        throw "Inno Setup (ISCC.exe) is required for -Target installer but was not found."
+    } else {
+        Write-Warning "Inno Setup (ISCC.exe) not found; skipping Windows installer build."
+    }
 }

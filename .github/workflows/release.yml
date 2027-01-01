@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag (e.g. v0.1.0)'
+        description: 'Release tag (e.g. v0.2.0)'
         required: true
-        default: 'v0.1.0'
+        default: 'v0.2.0'
 
 permissions:
   contents: write
@@ -28,7 +28,7 @@ jobs:
             qt6-base kcoreaddons kiconthemes kcolorscheme kconfig \
             kconfigwidgets knotifications kstatusnotifieritem kwidgetsaddons \
             kxmlgui kdbusaddons kcrash alsa-lib flac libogg libvorbis mpg123
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Resolve version
         id: ver
         run: |
@@ -43,7 +43,7 @@ jobs:
           chown -R builder:builder /build
           su - builder -c "cd /build/arch && TENEBRAEFY_LOCAL_SRC='${GITHUB_WORKSPACE}' makepkg -sf --noconfirm"
           cp /build/arch/tenebraefy-*.pkg.tar.zst dist/
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: arch-pkg
           path: dist/tenebraefy-*.pkg.tar.zst
@@ -64,7 +64,7 @@ jobs:
             kf6-kstatusnotifieritem-devel kf6-kwidgetsaddons-devel kf6-kxmlgui-devel \
             kf6-kdbusaddons-devel kf6-kcrash-devel \
             alsa-lib-devel flac-devel libogg-devel libvorbis-devel mpg123-devel
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Resolve version
         id: ver
         run: |
@@ -72,7 +72,7 @@ jobs:
           echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
       - name: Build Fedora RPM
         run: VERSION="${{ steps.ver.outputs.version }}" sh scripts/package-fedora.sh
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: fedora-rpm
           path: dist/tenebraefy-*.rpm
@@ -94,8 +94,8 @@ jobs:
             libkf6statusnotifieritem-dev libkf6widgetsaddons-dev libkf6xmlgui-dev \
             libkf6dbusaddons-dev libkf6crash-dev \
             libasound2-dev libflac-dev libogg-dev libvorbis-dev libmpg123-dev
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
       - name: Resolve version
@@ -105,7 +105,7 @@ jobs:
           echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
       - name: Build Debian/Ubuntu DEB
         run: VERSION="${{ steps.ver.outputs.version }}" sh scripts/package-deb.sh debian13
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: debian-deb
           path: dist/tenebraefy_*.deb
@@ -128,8 +128,8 @@ jobs:
             libkf6statusnotifieritem-dev libkf6widgetsaddons-dev libkf6xmlgui-dev \
             libkf6dbusaddons-dev libkf6crash-dev \
             libasound2-dev libflac-dev libogg-dev libvorbis-dev libmpg123-dev
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
       - name: Resolve version
@@ -139,20 +139,73 @@ jobs:
           echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
       - name: Build AppImage
         run: VERSION="${{ steps.ver.outputs.version }}" sh scripts/package-appimage.sh
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: appimage
           path: dist/Tenebraefy-*.AppImage
 
-  windows:
-    name: Windows 11 (Portable ZIP & Installer)
+  windows-portable:
+    name: Windows 11 Portable (.zip)
     runs-on: windows-latest
     defaults:
       run:
         shell: msys2 {0}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          path-type: inherit
+          update: true
+          install: >-
+            mingw-w64-ucrt-x86_64-toolchain
+            mingw-w64-ucrt-x86_64-pkgconf
+            mingw-w64-ucrt-x86_64-qt6-base
+            mingw-w64-ucrt-x86_64-libogg
+            mingw-w64-ucrt-x86_64-libvorbis
+            mingw-w64-ucrt-x86_64-flac
+            mingw-w64-ucrt-x86_64-mpg123
+      - name: Resolve version
+        id: ver
+        shell: pwsh
+        run: |
+          $tag = "${{ github.event.inputs.tag || github.ref_name }}"
+          echo "version=$($tag -replace '^v','')" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+      - name: Configure CGO for MSYS2
+        run: |
+          {
+            echo "CC=$(cygpath -m "$(command -v gcc)")"
+            echo "CXX=$(cygpath -m "$(command -v g++)")"
+            echo "PKG_CONFIG=$(cygpath -m "$(command -v pkg-config)")"
+            echo "PKG_CONFIG_PATH=$(cygpath -m /ucrt64/lib/pkgconfig)"
+          } >> "$GITHUB_ENV"
+          # libogg.dll.a omits ogg_stream_iovecin (needed by xlab/vorbis-go);
+          # hide it so -logg links against static libogg.a cleanly.
+          if [ -f /ucrt64/lib/libogg.dll.a ]; then
+            mv /ucrt64/lib/libogg.dll.a /ucrt64/lib/libogg.dll.a.unused
+          fi
+      - name: Build Windows 11 portable ZIP
+        run: |
+          export VERSION="${{ steps.ver.outputs.version }}"
+          export PATH="/ucrt64/bin:${PATH}"
+          pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/package-windows.ps1 -Version "$VERSION" -Target portable
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows-portable
+          path: dist/Tenebraefy-*-windows-x86_64-portable.zip
+
+  windows-installer:
+    name: Windows 11 Installer (.exe)
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
       - uses: msys2/setup-msys2@v2
@@ -180,26 +233,33 @@ jobs:
           if (-not (Test-Path "C:\Program Files (x86)\Inno Setup 6\ISCC.exe") -and -not (Get-Command iscc -ErrorAction SilentlyContinue)) {
             choco install innosetup -y --no-progress
           }
-      - name: Build Windows 11 portable ZIP and installer
+      - name: Configure CGO for MSYS2
+        run: |
+          {
+            echo "CC=$(cygpath -m "$(command -v gcc)")"
+            echo "CXX=$(cygpath -m "$(command -v g++)")"
+            echo "PKG_CONFIG=$(cygpath -m "$(command -v pkg-config)")"
+            echo "PKG_CONFIG_PATH=$(cygpath -m /ucrt64/lib/pkgconfig)"
+          } >> "$GITHUB_ENV"
+          if [ -f /ucrt64/lib/libogg.dll.a ]; then
+            mv /ucrt64/lib/libogg.dll.a /ucrt64/lib/libogg.dll.a.unused
+          fi
+      - name: Build Windows 11 installer
         run: |
           export VERSION="${{ steps.ver.outputs.version }}"
-          export PKG_CONFIG_PATH="$(cygpath -m /ucrt64/lib/pkgconfig)"
-          which go gcc g++ pkg-config windres pwsh
-          pkg-config --modversion Qt6Widgets libmpg123 flac ogg vorbis vorbisenc
-          pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/package-windows.ps1 -Version "$VERSION"
-      - uses: actions/upload-artifact@v4
+          export PATH="/ucrt64/bin:${PATH}"
+          pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/package-windows.ps1 -Version "$VERSION" -Target installer
+      - uses: actions/upload-artifact@v7
         with:
-          name: windows-packages
-          path: |
-            dist/Tenebraefy-*-windows-x86_64-portable.zip
-            dist/Tenebraefy-*-windows-x86_64-setup.exe
+          name: windows-installer
+          path: dist/Tenebraefy-*-windows-x86_64-setup.exe
 
   release:
     name: Publish GitHub Release
-    needs: [arch, fedora, debian, appimage, windows]
+    needs: [arch, fedora, debian, appimage, windows-portable, windows-installer]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           path: release-assets
           merge-multiple: true
@@ -209,7 +269,7 @@ jobs:
           sha256sum * > SHA256SUMS.txt
           ls -lh
       - name: Create GitHub Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ github.event.inputs.tag || github.ref_name }}
           name: Tenebraefy ${{ github.event.inputs.tag || github.ref_name }}
