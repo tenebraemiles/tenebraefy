@@ -28,7 +28,7 @@ type visualizerView struct {
 	w *Window
 
 	widget       *qt.QWidget
-	title        *qt.QLabel
+	title        *marqueeLabel
 	styleCombo   *qt.QComboBox
 	backendBadge *qt.QLabel
 	canvasHost   *qt.QWidget
@@ -56,13 +56,14 @@ func newVisualizerView(w *Window) *visualizerView {
 		winVisible: true,
 	}
 
-	v.title = qt.NewQLabel3("Visualizer")
-	v.title.SetStyleSheet("font-size: 16pt; font-weight: bold;")
-	v.title.SetMinimumWidth(1)
-	v.title.SetSizePolicy2(qt.QSizePolicy__Ignored, qt.QSizePolicy__Preferred)
-	v.title.OnResizeEvent(func(super func(*qt.QResizeEvent), event *qt.QResizeEvent) {
-		super(event)
-		setElidedText(v.title, v.title.ToolTip())
+	v.title = newDotPanelLabel("Visualizer", dotPanelConfig{
+		rows:          9,
+		pitch:         3.0,
+		dotDiameter:   2.2,
+		padX:          7,
+		padY:          5,
+		colsPerSecond: 18,
+		ledColorHex:   "#2ef28a",
 	})
 
 	styleLabel := qt.NewQLabel3("Style:")
@@ -87,7 +88,7 @@ func newVisualizerView(w *Window) *visualizerView {
 	headerRow := qt.NewQHBoxLayout2()
 	headerRow.SetContentsMargins(0, 0, 0, 6)
 	headerRow.SetSpacing(8)
-	headerRow.AddWidget2(v.title.QWidget, 1)
+	headerRow.AddWidget2(v.title.widget, 1)
 	headerRow.AddWidget(v.backendBadge.QWidget)
 	headerRow.AddSpacing(4)
 	headerRow.AddWidget(styleLabel.QWidget)
@@ -170,10 +171,10 @@ func (v *visualizerView) persistMode(key string) {
 
 func (v *visualizerView) show(track model.Track) {
 	if track.URI == "" {
-		setElidedText(v.title, "Visualizer")
+		v.title.setText("Visualizer")
 		return
 	}
-	setElidedText(v.title, trackHeading(track))
+	v.title.setText(trackHeading(track))
 }
 
 func (v *visualizerView) start(track model.Track) {
@@ -206,6 +207,9 @@ func (v *visualizerView) syncEngineActive() {
 
 func (v *visualizerView) syncRunning() {
 	run := v.active && v.winVisible && !v.w.quitting
+	if v.title != nil {
+		v.title.setPaused(!run)
+	}
 	if v.w.engine != nil {
 		v.w.engine.SetVisualizerActive(run)
 	}
@@ -220,6 +224,9 @@ func (v *visualizerView) syncRunning() {
 }
 
 func (v *visualizerView) refreshTheme() {
+	if v.title != nil {
+		v.title.refreshTheme()
+	}
 	if v.active && v.winVisible && v.renderer != nil {
 		v.tick()
 	}

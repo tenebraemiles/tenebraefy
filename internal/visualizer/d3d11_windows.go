@@ -118,6 +118,7 @@ func (r *d3d11Renderer) Close() {
 		C.viz_d3d11_destroy(r.gpu)
 		r.gpu = nil
 	}
+	r.buf = nil
 }
 
 func vizCreateForTest(nameBuf *[256]byte) *C.VizD3D11 {

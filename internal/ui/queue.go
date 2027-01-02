@@ -25,7 +25,7 @@ const (
 const (
 	// queueRefreshDelay coalesces the bursts of events a track change produces
 	// into a single refresh without adding noticeable lag.
-	queueRefreshDelay = 60 * time.Millisecond
+	queueRefreshDelay = 20 * time.Millisecond
 	queueCoverSize    = 44
 	// maxQueueDisplayTracks bounds how many upcoming context rows are created
 	// in QTreeWidget at once so large playlists render instantaneously on
@@ -58,7 +58,7 @@ type queuePanel struct {
 	queuedTree    *qt.QTreeWidget
 	nextSection   *qt.QWidget
 	nextBanner    *qt.QFrame
-	nextHeading   *qt.QLabel
+	nextHeading   *textMarqueeLabel
 	shuffleBadge  *qt.QLabel
 	tree          *qt.QTreeWidget
 	empty         *qt.QLabel
@@ -195,8 +195,7 @@ func newQueuePanel(w *Window) *queuePanel {
 
 	// --- "Next from <context>" section (colored banner ABOVE Title/Artist/Duration) ---
 	q.nextBanner = qt.NewQFrame2()
-	q.nextHeading = qt.NewQLabel3("NEXT UP")
-	q.nextHeading.SetSizePolicy2(qt.QSizePolicy__Ignored, qt.QSizePolicy__Preferred)
+	q.nextHeading = newTextMarqueeLabel("NEXT UP", 8, true, 0.6, 36, "#2ecc71")
 
 	q.shuffleBadge = qt.NewQLabel3("SHUFFLED")
 	q.shuffleBadge.SetStyleSheet("font-size: 7.5pt; font-weight: bold; color: palette(placeholder-text); letter-spacing: 0.4px;")
@@ -205,7 +204,7 @@ func newQueuePanel(w *Window) *queuePanel {
 	nbLayout := qt.NewQHBoxLayout2()
 	nbLayout.SetContentsMargins(8, 5, 8, 5)
 	nbLayout.SetSpacing(6)
-	nbLayout.AddWidget2(q.nextHeading.QWidget, 1)
+	nbLayout.AddWidget2(q.nextHeading.widget, 1)
 	nbLayout.AddWidget(q.shuffleBadge.QWidget)
 	q.nextBanner.SetLayout(nbLayout.QLayout)
 
@@ -340,9 +339,13 @@ func (q *queuePanel) applyThemeColors() {
 		"QFrame { background: palette(alternate-base); border: none; border-left: 3px solid %s; border-radius: 4px; } "+
 			"QLabel { background: transparent; border: none; }",
 		nextAccent))
-	q.nextHeading.SetStyleSheet(fmt.Sprintf(
-		"font-size: 8pt; font-weight: bold; color: %s; letter-spacing: 0.6px;",
-		nextAccent))
+	q.nextHeading.setColorHex(nextAccent)
+}
+
+func (q *queuePanel) setWindowVisible(visible bool) {
+	if q.nextHeading != nil {
+		q.nextHeading.setPaused(!visible)
+	}
 }
 
 func (q *queuePanel) refreshTheme() {
@@ -500,7 +503,8 @@ func (q *queuePanel) fetch() {
 				}
 			}
 
-			done := err != nil || resolved || attempt >= tracksPollLimit || stalled >= tracksPollStallLimit
+			done := (err != nil && !errors.Is(err, daemon.ErrSuperseded)) ||
+				resolved || attempt >= tracksPollLimit || stalled >= tracksPollStallLimit
 			mainthread.Start(func() {
 				if q.gen != gen || q.w.engine != e || q.w.quitting {
 					return
@@ -508,6 +512,8 @@ func (q *queuePanel) fetch() {
 				switch {
 				case errors.Is(err, daemon.ErrNoSession):
 					// Not logged in yet; logging in refreshes the panel.
+				case errors.Is(err, daemon.ErrSuperseded):
+					// Context changed while polling; retry shortly or on the next queue event.
 				case err != nil:
 					q.w.log.Warn("loading play queue", "error", err)
 				default:
@@ -517,6 +523,9 @@ func (q *queuePanel) fetch() {
 					q.show(queue)
 					if queue != nil && queue.Current != nil {
 						q.w.scheduleSavePlaybackSession()
+					}
+					if visibleQueueResolved(queue) {
+						q.stop()
 					}
 				}
 			})
@@ -624,8 +633,7 @@ func (q *queuePanel) show(queue *model.PlayQueue) {
 	q.nextSection.SetVisible(hasNext)
 	if hasNext {
 		heading := "NEXT FROM " + strings.ToUpper(q.contextName(queue))
-		q.nextHeading.SetText(heading)
-		q.nextHeading.SetToolTip(heading)
+		q.nextHeading.setText(heading)
 		q.shuffleBadge.SetVisible(queue.Shuffle)
 		visiblePrevNext := sliceCap(prevNext, maxQueueDisplayTracks)
 		visibleNext := sliceCap(queue.Next, maxQueueDisplayTracks)
@@ -743,6 +751,20 @@ func (q *queuePanel) warmContextCache(contextURI string) {
 	}()
 }
 
+func (q *queuePanel) rememberTracks(tracks []model.Track) {
+	if len(tracks) == 0 {
+		return
+	}
+	if len(q.knownTracks)+len(tracks) > 4000 {
+		clear(q.knownTracks)
+	}
+	for _, t := range tracks {
+		if t.URI != "" && t.Name != "" {
+			q.knownTracks[t.URI] = t
+		}
+	}
+}
+
 func (q *queuePanel) rememberResolved(queue *model.PlayQueue) {
 	if queue == nil {
 		return
@@ -792,56 +814,65 @@ func (q *queuePanel) hydrateFromLocal(queue *model.PlayQueue) {
 		return
 	}
 
-	known := make(map[string]model.Track, len(q.knownTracks)+len(q.w.rawTracks)+32)
-	for uri, t := range q.knownTracks {
-		known[uri] = t
-	}
-	addSlice := func(tracks []model.Track) {
-		for _, t := range tracks {
-			if t.URI != "" && t.Name != "" {
-				if _, ok := known[t.URI]; !ok {
-					known[t.URI] = t
+	var uiOverlay map[string]model.Track
+	buildOverlay := func() {
+		if uiOverlay != nil {
+			return
+		}
+		uiOverlay = make(map[string]model.Track, len(q.w.rawTracks)+32)
+		addSlice := func(tracks []model.Track) {
+			for _, t := range tracks {
+				if t.URI != "" && t.Name != "" {
+					if _, ok := uiOverlay[t.URI]; !ok {
+						uiOverlay[t.URI] = t
+					}
 				}
 			}
 		}
+		if q.w.np != nil && q.w.np.track.URI != "" && q.w.np.track.Name != "" {
+			uiOverlay[q.w.np.track.URI] = q.w.np.track
+		}
+		addSlice(q.w.rawTracks)
+		if q.w.homePage != nil {
+			addSlice(q.w.homePage.recentTracks)
+			addSlice(q.w.homePage.topTracks)
+		}
+		if q.w.albumPage != nil && q.w.albumPage.detail != nil {
+			addSlice(q.w.albumPage.detail.Tracks)
+		}
+		if q.w.artistPage != nil && q.w.artistPage.detail != nil {
+			addSlice(q.w.artistPage.detail.TopTracks)
+		}
+		if q.w.searchPage != nil && q.w.searchPage.results != nil {
+			addSlice(q.w.searchPage.results.Tracks)
+		}
 	}
-	if q.w.np != nil && q.w.np.track.URI != "" && q.w.np.track.Name != "" {
-		known[q.w.np.track.URI] = q.w.np.track
-	}
-	addSlice(q.w.rawTracks)
-	if q.w.homePage != nil {
-		addSlice(q.w.homePage.recentTracks)
-		addSlice(q.w.homePage.topTracks)
-	}
-	if q.w.albumPage != nil && q.w.albumPage.detail != nil {
-		addSlice(q.w.albumPage.detail.Tracks)
-	}
-	if q.w.artistPage != nil && q.w.artistPage.detail != nil {
-		addSlice(q.w.artistPage.detail.TopTracks)
-	}
-	if q.w.searchPage != nil && q.w.searchPage.results != nil {
-		addSlice(q.w.searchPage.results.Tracks)
-	}
-	if len(known) == 0 {
-		return
+
+	lookupTrack := func(uri string) (model.Track, bool) {
+		if t, ok := q.knownTracks[uri]; ok {
+			return t, true
+		}
+		buildOverlay()
+		t, ok := uiOverlay[uri]
+		return t, ok
 	}
 
 	if queue.Current != nil && queue.Current.Name == "" {
-		if t, ok := known[queue.Current.URI]; ok {
+		if t, ok := lookupTrack(queue.Current.URI); ok {
 			cp := t
 			queue.Current = &cp
 		}
 	}
 	for i := range queue.Queued {
 		if queue.Queued[i].Name == "" {
-			if t, ok := known[queue.Queued[i].URI]; ok {
+			if t, ok := lookupTrack(queue.Queued[i].URI); ok {
 				queue.Queued[i] = t
 			}
 		}
 	}
 	for i := range visibleNext {
 		if queue.Next[i].Name == "" {
-			if t, ok := known[queue.Next[i].URI]; ok {
+			if t, ok := lookupTrack(queue.Next[i].URI); ok {
 				queue.Next[i] = t
 			}
 		}

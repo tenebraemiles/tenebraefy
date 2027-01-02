@@ -150,6 +150,9 @@ func (t *tray) hideWindow() {
 	if t.w.visualizer != nil {
 		t.w.visualizer.setWindowVisible(false)
 	}
+	if t.w.queue != nil {
+		t.w.queue.setWindowVisible(false)
+	}
 	t.syncToggleAction()
 	if !t.told {
 		t.told = true
@@ -178,6 +181,9 @@ func (t *tray) restore() {
 	t.w.window.ActivateWindow()
 	if t.w.visualizer != nil {
 		t.w.visualizer.setWindowVisible(true)
+	}
+	if t.w.queue != nil {
+		t.w.queue.setWindowVisible(true)
 	}
 	t.syncToggleAction()
 }

@@ -137,7 +137,8 @@ type AppPlayer struct {
 
 	// lastQueue is the play order the last queue event announced. Run
 	// goroutine only.
-	lastQueue queueSignature
+	lastQueue           queueSignature
+	lastPlayOrderCached int
 
 	// lastFullMetaContext is the context uri the last full sweep ran for, so
 	// replaying the same playlist does not re-sweep it. Run goroutine only.

@@ -4,6 +4,7 @@ import (
 	"context"
 
 	connectpb "github.com/devgianlu/go-librespot/proto/spotify/connectstate"
+	"github.com/devgianlu/go-librespot/tracks"
 )
 
 // ApiRequestTypePlayQueue asks for what plays from the current track on. It
@@ -43,14 +44,64 @@ type ApiPlayQueueItem struct {
 	Track *ApiTrack
 }
 
-// handlePlayQueue answers an ApiRequestTypePlayQueue. The track list may only
-// be read from the loader lane, so the order is taken there; it runs as a
-// mutation so it is neither dropped nor reordered with the shuffles and queue
-// edits ahead of it, and so describes the list as they left it.
+func (p *AppPlayer) buildPlayQueueResponse(order *tracks.PlayOrder) *ApiPlayQueue {
+	resp := &ApiPlayQueue{
+		ContextUri:  p.state.player.ContextUri,
+		ContextName: p.state.player.ContextMetadata["context_description"],
+		Shuffle:     p.state.player.Options.ShufflingContext,
+		Complete:    order.Complete,
+	}
+
+	var missing []string
+	item := func(track *connectpb.ProvidedTrack) ApiPlayQueueItem {
+		entry := ApiPlayQueueItem{Uri: track.Uri}
+		resp.Length++
+		if p.meta != nil && p.prodInfo != nil {
+			if media := p.meta.cache.get(track.Uri); media != nil {
+				entry.Track = p.newApiResponseStatusMedia(media, 0)
+				resp.Cached++
+				return entry
+			}
+		}
+		missing = append(missing, track.Uri)
+		return entry
+	}
+
+	if order.Current != nil {
+		current := item(order.Current)
+		resp.Current = &current
+	}
+	if len(order.Queue) > 0 {
+		resp.Queue = make([]ApiPlayQueueItem, 0, len(order.Queue))
+		for _, track := range order.Queue {
+			resp.Queue = append(resp.Queue, item(track))
+		}
+	}
+	if len(order.Next) > 0 {
+		resp.Next = make([]ApiPlayQueueItem, 0, len(order.Next))
+		for _, track := range order.Next {
+			resp.Next = append(resp.Next, item(track))
+		}
+	}
+
+	p.schedulePriorityMetaFetch(missing, "play queue")
+	return resp
+}
+
+// handlePlayQueue answers an ApiRequestTypePlayQueue. When the latest immutable
+// play-order snapshot is already published on the player loop and no list
+// mutation or navigation is queued on the loader lane, it answers immediately
+// without blocking behind slow audio stream loads or prefetches. Otherwise it
+// reads the track list on the loader lane as a mutation so it observes every
+// queued shuffle or queue edit ahead of it.
 func (p *AppPlayer) handlePlayQueue(req ApiRequest) (any, error) {
 	list := p.state.tracks
 	if list == nil {
 		return &ApiPlayQueue{Complete: true}, nil
+	}
+
+	if order := p.state.playOrder; order != nil && !p.loader.hasPendingOrderChange() {
+		return p.buildPlayQueueResponse(order), nil
 	}
 
 	reply := apiReply(req)
@@ -70,47 +121,8 @@ func (p *AppPlayer) handlePlayQueue(req ApiRequest) (any, error) {
 					return
 				}
 
-				resp := &ApiPlayQueue{
-					ContextUri:  p.state.player.ContextUri,
-					ContextName: p.state.player.ContextMetadata["context_description"],
-					Shuffle:     p.state.player.Options.ShufflingContext,
-					Complete:    order.Complete,
-				}
-
-				var missing []string
-				item := func(track *connectpb.ProvidedTrack) ApiPlayQueueItem {
-					entry := ApiPlayQueueItem{Uri: track.Uri}
-					resp.Length++
-					if p.meta != nil && p.prodInfo != nil {
-						if media := p.meta.cache.get(track.Uri); media != nil {
-							entry.Track = p.newApiResponseStatusMedia(media, 0)
-							resp.Cached++
-							return entry
-						}
-					}
-					missing = append(missing, track.Uri)
-					return entry
-				}
-
-				if order.Current != nil {
-					current := item(order.Current)
-					resp.Current = &current
-				}
-				if len(order.Queue) > 0 {
-					resp.Queue = make([]ApiPlayQueueItem, 0, len(order.Queue))
-					for _, track := range order.Queue {
-						resp.Queue = append(resp.Queue, item(track))
-					}
-				}
-				if len(order.Next) > 0 {
-					resp.Next = make([]ApiPlayQueueItem, 0, len(order.Next))
-					for _, track := range order.Next {
-						resp.Next = append(resp.Next, item(track))
-					}
-				}
-
-				p.schedulePriorityMetaFetch(missing, "play queue")
-				reply.done(resp, nil)
+				p.state.playOrder = order
+				reply.done(p.buildPlayQueueResponse(order), nil)
 			}}
 		},
 	})

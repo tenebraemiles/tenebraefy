@@ -119,6 +119,17 @@ func drawSoftwareBars(p *qt.QPainter, fw, fh float64, frame *Frame, dark bool) {
 	baseLine.Delete()
 	basePen.Delete()
 
+	p.SetPenWithStyle(qt.NoPen)
+	br := qt.NewQBrush()
+	defer br.Delete()
+	rect := qt.NewQRectF4(0, 0, barW, 2)
+	defer rect.Delete()
+	barRadius := min(barW*0.35, 3)
+	refAlpha := 55
+	if !dark {
+		refAlpha = 40
+	}
+
 	for i := 0; i < BarCount; i++ {
 		t := float64(i) / float64(BarCount-1)
 		r, g, b := spectrumRGB(t)
@@ -128,35 +139,26 @@ func drawSoftwareBars(p *qt.QPainter, fw, fh float64, frame *Frame, dark bool) {
 		bh := max(val*maxH, 2.0)
 
 		// Main glowing bar.
-		barPath := qt.NewQPainterPath()
-		barPath.AddRoundedRect2(x, baseY-bh, barW, bh, min(barW*0.35, 3), min(barW*0.35, 3))
-		br := qt.NewQBrush3(qt.QColor_FromRgb3(r, g, b, 235))
-		p.FillPath(barPath, br)
-		br.Delete()
-		barPath.Delete()
+		br.SetStyle(qt.SolidPattern)
+		br.SetColor(qt.QColor_FromRgb3(r, g, b, 235))
+		p.SetBrush(br)
+		rect.SetRect(x, baseY-bh, barW, bh)
+		p.DrawRoundedRect(rect, barRadius, barRadius)
 
 		// Mirror reflection below baseline.
 		rh := max(val*reflH, 1.0)
-		refPath := qt.NewQPainterPath()
-		refPath.AddRoundedRect2(x, baseY+2, barW, rh, 1.5, 1.5)
-		refAlpha := 55
-		if !dark {
-			refAlpha = 40
-		}
-		refBr := qt.NewQBrush3(qt.QColor_FromRgb3(r, g, b, refAlpha))
-		p.FillPath(refPath, refBr)
-		refBr.Delete()
-		refPath.Delete()
+		br.SetColor(qt.QColor_FromRgb3(r, g, b, refAlpha))
+		p.SetBrush(br)
+		rect.SetRect(x, baseY+2, barW, rh)
+		p.DrawRoundedRect(rect, 1.5, 1.5)
 
 		// Peak-hold cap.
 		if pk > 0.02 {
 			py := baseY - pk*maxH - 4
-			pkPath := qt.NewQPainterPath()
-			pkPath.AddRoundedRect2(x, py, barW, 2.6, 1.3, 1.3)
-			pkBr := qt.NewQBrush3(qt.QColor_FromRgb3(min(r+70, 255), min(g+70, 255), min(b+70, 255), 245))
-			p.FillPath(pkPath, pkBr)
-			pkBr.Delete()
-			pkPath.Delete()
+			br.SetColor(qt.QColor_FromRgb3(min(r+70, 255), min(g+70, 255), min(b+70, 255), 245))
+			p.SetBrush(br)
+			rect.SetRect(x, py, barW, 2.6)
+			p.DrawRoundedRect(rect, 1.3, 1.3)
 		}
 	}
 }
@@ -222,6 +224,15 @@ func drawSoftwareEclipse(p *qt.QPainter, fw, fh float64, frame *Frame, dark bool
 	maxRay := minDim * 0.24
 
 	// Radial spectrum rays around the eclipse ring.
+	pen := qt.NewQPen()
+	defer pen.Delete()
+	pen.SetWidthF(max(minDim*0.008, 2.2))
+	pen.SetCapStyle(qt.RoundCap)
+	p0 := qt.NewQPointF3(0, 0)
+	defer p0.Delete()
+	p1 := qt.NewQPointF3(0, 0)
+	defer p1.Delete()
+
 	for i := 0; i < BarCount; i++ {
 		t := float64(i) / float64(BarCount)
 		ang := -math.Pi/2 + t*2*math.Pi
@@ -230,16 +241,14 @@ func drawSoftwareEclipse(p *qt.QPainter, fw, fh float64, frame *Frame, dark bool
 		r0 := baseR + 4
 		r1 := r0 + max(val*maxRay, 3.0)
 
-		pen := qt.NewQPen3(qt.QColor_FromRgb3(r, g, b, 235))
-		pen.SetWidthF(max(minDim*0.008, 2.2))
-		pen.SetCapStyle(qt.RoundCap)
+		pen.SetColor(qt.QColor_FromRgb3(r, g, b, 235))
 		p.SetPenWithPen(pen)
-		ray := qt.NewQPainterPath()
-		ray.MoveTo2(cx+r0*math.Cos(ang), cy+r0*math.Sin(ang))
-		ray.LineTo2(cx+r1*math.Cos(ang), cy+r1*math.Sin(ang))
-		p.DrawPath(ray)
-		ray.Delete()
-		pen.Delete()
+		cosA, sinA := math.Cos(ang), math.Sin(ang)
+		p0.SetX(cx + r0*cosA)
+		p0.SetY(cy + r0*sinA)
+		p1.SetX(cx + r1*cosA)
+		p1.SetY(cy + r1*sinA)
+		p.DrawLine4(p0, p1)
 	}
 
 	// Inner obsidian eclipse core & glowing emerald rim.

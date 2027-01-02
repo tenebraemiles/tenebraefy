@@ -18,7 +18,7 @@ import (
 )
 
 // version is overridden at build time via -ldflags "-X main.version=...".
-var version = "0.2.9"
+var version = "0.2.10"
 
 func main() {
 	verbose := flag.Bool("v", false, "log debug messages")

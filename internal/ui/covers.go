@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"time"
 
@@ -29,6 +30,9 @@ const (
 	coverCacheMaxEntries = 256
 	// coverCacheMaxBytes caps total in-memory cover art bytes (32 MiB).
 	coverCacheMaxBytes = 32 << 20
+	// coverDiskMaxBytes and coverDiskMaxFiles bound the persistent cover cache.
+	coverDiskMaxBytes = 64 << 20
+	coverDiskMaxFiles = 600
 	// coverFetchTimeout bounds a single image download.
 	coverFetchTimeout = 20 * time.Second
 )
@@ -44,6 +48,7 @@ type coverEntry struct {
 type coverCache struct {
 	http    *http.Client
 	diskDir string
+	diskSem chan struct{}
 
 	mu         sync.Mutex
 	maxEntries int
@@ -63,12 +68,14 @@ func newCoverCacheWithDir(cacheDir string) *coverCache {
 	c := newCoverCacheWithLimits(coverCacheMaxEntries, coverCacheMaxBytes)
 	if cacheDir != "" {
 		c.diskDir = filepath.Join(cacheDir, "covers")
+		go pruneCoverDiskCache(c.diskDir, coverDiskMaxFiles, coverDiskMaxBytes)
 	}
 	return c
 }
 
 func newCoverCacheWithLimits(maxEntries, maxBytes int) *coverCache {
 	return &coverCache{
+		diskSem: make(chan struct{}, 4),
 		http: &http.Client{
 			Timeout: 15 * time.Second,
 			CheckRedirect: func(req *http.Request, via []*http.Request) error {
@@ -123,9 +130,63 @@ func (c *coverCache) writeDiskAsync(rawURL string, data []byte) {
 	if p == "" || len(data) == 0 || len(data) > maxCoverBytes {
 		return
 	}
-	go func() {
-		_ = fsutil.WriteFileAtomic(p, data)
-	}()
+	// Bound concurrent background disk writes; skip non-blocking if saturated
+	// (cover stays cached in RAM and will persist on next miss).
+	select {
+	case c.diskSem <- struct{}{}:
+		go func() {
+			defer func() { <-c.diskSem }()
+			_ = fsutil.WriteFileAtomic(p, data)
+		}()
+	default:
+	}
+}
+
+// pruneCoverDiskCache keeps the on-disk cover directory bounded by total file
+// count and byte budget, evicting the oldest files first.
+func pruneCoverDiskCache(dir string, maxFiles int, maxBytes int64) {
+	entries, err := os.ReadDir(dir)
+	if err != nil || len(entries) == 0 {
+		return
+	}
+	type diskFile struct {
+		path    string
+		size    int64
+		modTime time.Time
+	}
+	files := make([]diskFile, 0, len(entries))
+	var total int64
+	for _, e := range entries {
+		if e.IsDir() {
+			continue
+		}
+		info, err := e.Info()
+		if err != nil {
+			continue
+		}
+		total += info.Size()
+		files = append(files, diskFile{
+			path:    filepath.Join(dir, e.Name()),
+			size:    info.Size(),
+			modTime: info.ModTime(),
+		})
+	}
+	if len(files) <= maxFiles && total <= maxBytes {
+		return
+	}
+	slices.SortFunc(files, func(a, b diskFile) int {
+		return a.modTime.Compare(b.modTime)
+	})
+	remaining := len(files)
+	for _, f := range files {
+		if remaining <= maxFiles && total <= maxBytes {
+			break
+		}
+		if os.Remove(f.path) == nil {
+			remaining--
+			total -= f.size
+		}
+	}
 }
 
 func (c *coverCache) lookup(url string) ([]byte, bool) {

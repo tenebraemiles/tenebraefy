@@ -26,8 +26,9 @@ type State struct {
 	device *connectpb.DeviceInfo
 	player *connectpb.PlayerState
 
-	tracks  *tracks.List
-	queueID uint64
+	tracks    *tracks.List
+	playOrder *tracks.PlayOrder
+	queueID   uint64
 
 	lastCommand *dealer.RequestPayload
 
@@ -91,6 +92,7 @@ func (s *State) setActive(val bool) {
 func (s *State) reset() {
 	s.active = false
 	s.activeSince = time.Time{}
+	s.playOrder = nil
 	s.player = &connectpb.PlayerState{
 		IsSystemInitiated: true,
 		PlaybackSpeed:     1,
@@ -306,6 +308,10 @@ func (p *AppPlayer) publishSnapshot(snap *tracks.Snapshot) {
 func (p *AppPlayer) publishUpcoming(snap *tracks.Snapshot) {
 	p.state.player.PrevTracks = snap.Prev
 	p.state.player.NextTracks = snap.Next
+	if snap.Order != nil {
+		p.state.playOrder = snap.Order
+		p.schedulePriorityPlayOrderMeta(snap.Order)
+	}
 
 	// Every path that moves the window — load, transfer, skip, queue edit,
 	// shuffle — lands here, so this is where its metadata is asked for and

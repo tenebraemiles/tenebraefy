@@ -128,14 +128,47 @@ func (p *AppPlayer) queueSignature() queueSignature {
 	}
 }
 
+// playOrderCachedCount counts how many of the first maxMetaBatch entries of
+// the published play order currently have metadata in the cache.
+func (p *AppPlayer) playOrderCachedCount() int {
+	order := p.state.playOrder
+	if order == nil || p.meta == nil || p.prodInfo == nil {
+		return 0
+	}
+	cached, checked := 0, 0
+	check := func(t *connectpb.ProvidedTrack) {
+		if t == nil || checked >= maxMetaBatch {
+			return
+		}
+		checked++
+		if p.meta.cache.lru.Contains(t.Uri) {
+			cached++
+		}
+	}
+	check(order.Current)
+	for _, t := range order.Queue {
+		check(t)
+	}
+	for _, t := range order.Next {
+		if checked >= maxMetaBatch {
+			break
+		}
+		check(t)
+	}
+	return cached
+}
+
 // emitQueue raises the queue event if GET /player/queue would answer
-// differently than when it was last raised, the playing position aside.
+// differently than when it was last raised, the playing position aside, or if
+// additional entries in the visible play order gained metadata.
 func (p *AppPlayer) emitQueue() {
 	sig := p.queueSignature()
-	if sig.equal(p.lastQueue) {
+	orderCached := p.playOrderCachedCount()
+	if sig.equal(p.lastQueue) && orderCached == p.lastPlayOrderCached {
 		return
 	}
 	p.lastQueue = sig
+	p.lastPlayOrderCached = orderCached
 	p.app.server.Emit(&ApiEvent{Type: ApiEventTypeQueue})
 }
 

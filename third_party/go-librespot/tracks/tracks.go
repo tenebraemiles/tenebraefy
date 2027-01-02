@@ -251,6 +251,7 @@ type Snapshot struct {
 	Prev     []*connectpb.ProvidedTrack
 	Next     []*connectpb.ProvidedTrack
 	Index    *connectpb.ContextIndex
+	Order    *PlayOrder
 }
 
 // cloneProvided copies a track away from the list that produced it.
@@ -276,12 +277,14 @@ func cloneProvidedAll(tracks []*connectpb.ProvidedTrack) []*connectpb.ProvidedTr
 // non-nil, supplies the upcoming order from a set_queue command; otherwise the
 // upcoming tracks are walked out of the context, which may fetch pages.
 func (tl *List) Snapshot(ctx context.Context, nextHint []*connectpb.ContextTrack) *Snapshot {
+	next := cloneProvidedAll(tl.NextTracks(ctx, nextHint))
 	return &Snapshot{
 		Metadata: maps.Clone(tl.Metadata()),
 		Current:  cloneProvided(tl.CurrentTrack()),
 		Prev:     cloneProvidedAll(tl.PrevTracks()),
-		Next:     cloneProvidedAll(tl.NextTracks(ctx, nextHint)),
+		Next:     next,
 		Index:    tl.Index(),
+		Order:    tl.PlayOrder(),
 	}
 }
 

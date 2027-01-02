@@ -95,3 +95,27 @@ func TestPlayQueueSupersededByNewContext(t *testing.T) {
 	_, err = wait(t.Context())
 	require.ErrorIs(t, err, ErrSuperseded)
 }
+
+func TestPlayQueueFastPathDoesNotWaitForStreamLoad(t *testing.T) {
+	p := newTestAppPlayer(t)
+
+	const second = "spotify:track:3CRDbSIZ4r5MsZ0YwxuEkn"
+	list := playQueueTestList(t, jamTrackUri, second)
+	p.state.tracks = list
+	p.state.player.ContextUri = playQueueContextUri
+	p.publishSnapshot(list.Snapshot(t.Context(), nil))
+
+	// Simulate a slow classLoad audio stream open sitting on the loader lane.
+	p.loader.queue = append(p.loader.queue, loaderJob{
+		name:  "load track",
+		class: classLoad,
+	})
+
+	req, _ := NewApiRequest(ApiRequestTypePlayQueue, nil)
+	data, err := p.handlePlayQueue(req)
+	require.NoError(t, err, "published playOrder answers immediately without queuing behind classLoad")
+
+	queue := data.(*ApiPlayQueue)
+	require.Equal(t, jamTrackUri, queue.Current.Uri)
+	require.Equal(t, []string{second}, itemUris(queue.Next))
+}

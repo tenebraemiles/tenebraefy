@@ -3,7 +3,10 @@ package daemon
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/base64"
 	"fmt"
+	"time"
 
 	librespot "github.com/devgianlu/go-librespot"
 	connectpb "github.com/devgianlu/go-librespot/proto/spotify/connectstate"
@@ -69,6 +72,19 @@ func (p *AppPlayer) handleRestorePlayback(req ApiRequest) (any, error) {
 		}
 	}
 
+	queued := make([]*connectpb.ContextTrack, 0, len(data.QueuedUris))
+	nextQueueID := p.state.queueID
+	for _, u := range data.QueuedUris {
+		if u == "" {
+			continue
+		}
+		nextQueueID++
+		queued = append(queued, &connectpb.ContextTrack{
+			Uri: u,
+			Uid: fmt.Sprintf("q%d", nextQueueID),
+		})
+	}
+
 	p.loadGen++
 	p.loader.submit(loaderJob{
 		name:  "restore " + targetUri,
@@ -86,6 +102,16 @@ func (p *AppPlayer) handleRestorePlayback(req ApiRequest) (any, error) {
 				return loaderResult{err: fmt.Errorf("failed resolving restore context: %w", err)}
 			}
 
+			shuffle := data.Shuffle
+			if spotCtx.Restrictions != nil && len(spotCtx.Restrictions.DisallowTogglingShuffleReasons) > 0 {
+				shuffle = false
+			}
+
+			list, snap, err := resolveContext(ctx, p.app.log, p.sess.Spclient(), spotCtx, skipTo, shuffle, queued)
+			if err != nil {
+				return loaderResult{err: fmt.Errorf("failed resolving restore track list: %w", err)}
+			}
+
 			return loaderResult{commit: func(p *AppPlayer, err error) {
 				if err != nil {
 					return
@@ -94,29 +120,50 @@ func (p *AppPlayer) handleRestorePlayback(req ApiRequest) (any, error) {
 					return
 				}
 
-				queued := make([]*connectpb.ContextTrack, 0, len(data.QueuedUris))
-				for _, u := range data.QueuedUris {
-					if u == "" {
-						continue
-					}
-					p.state.queueID++
-					queued = append(queued, &connectpb.ContextTrack{
-						Uri: u,
-						Uid: fmt.Sprintf("q%d", p.state.queueID),
-					})
-				}
-
+				p.state.queueID = nextQueueID
 				p.state.takeOver()
 				p.state.setPaused(true)
+
+				sessionId := make([]byte, 16)
+				_, _ = rand.Read(sessionId)
+				p.state.player.SessionId = base64.StdEncoding.EncodeToString(sessionId)
+				p.state.player.ContextUri = spotCtx.Uri
+				p.state.player.ContextUrl = spotCtx.Url
+				p.state.player.Restrictions = spotCtx.Restrictions
+				p.state.player.ContextRestrictions = spotCtx.Restrictions
+				if spotCtx.Restrictions != nil {
+					if len(spotCtx.Restrictions.DisallowTogglingShuffleReasons) > 0 {
+						p.state.player.Options.ShufflingContext = false
+					}
+					if len(spotCtx.Restrictions.DisallowTogglingRepeatTrackReasons) > 0 {
+						p.state.player.Options.RepeatingTrack = false
+					}
+					if len(spotCtx.Restrictions.DisallowTogglingRepeatContextReasons) > 0 {
+						p.state.player.Options.RepeatingContext = false
+					}
+				}
 				p.state.player.Suppressions = &connectpb.Suppressions{}
 				p.state.player.PlayOrigin = &connectpb.PlayOrigin{
 					FeatureIdentifier: "go-librespot",
 					FeatureVersion:    librespot.VersionNumberString(),
 				}
+				p.state.player.Timestamp = time.Now().UnixMilli()
+				p.state.player.PositionAsOfTimestamp = data.Position
+				p.state.player.IsPlaying = true
+				p.state.player.IsBuffering = true
+				p.state.player.PlaybackSpeed = 0
 
-				p.loadContextWithQueue(spotCtx, skipTo, queued, true, true, func(err error) {
-					if err != nil {
-						p.app.log.WithError(err).Warn("restore: failed loading context")
+				p.state.tracks = list
+				p.state.player.ContextMetadata = contextMetadata(spotCtx.Metadata, snap.Metadata)
+				p.publishSnapshot(snap)
+				p.updateState()
+				p.scheduleContextMetaPrefetch(spotCtx.Uri)
+
+				// Audio stream opening and seeking run asynchronously while
+				// PlayQueue can already answer from the published play order.
+				p.loadCurrentTrackOrSkip(true, true, true, func(loadErr error) {
+					if loadErr != nil {
+						p.app.log.WithError(loadErr).Warn("restore: failed loading current track")
 						return
 					}
 					if data.Position > 0 {

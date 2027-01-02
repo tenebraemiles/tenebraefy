@@ -427,6 +427,24 @@ func (l *loaderLane) hasPendingLoad() bool {
 	return false
 }
 
+// hasPendingOrderChange reports whether any track-list mutation or navigation
+// is currently running or queued on the loader lane. Media-only jobs
+// (classLoad audio stream opens and classPrefetch) leave the play order intact.
+func (l *loaderLane) hasPendingOrderChange() bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	if l.running != nil && (l.running.class == classMutate || l.running.class == classNav) {
+		return true
+	}
+	for _, q := range l.queue {
+		if q.class == classMutate || q.class == classNav {
+			return true
+		}
+	}
+	return false
+}
+
 func replyAll(jobs []loaderJob, err error) {
 	for _, job := range jobs {
 		job.reply.done(nil, err)

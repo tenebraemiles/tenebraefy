@@ -384,8 +384,8 @@ VizD3D11* viz_d3d11_create(char* adapterNameOut, int adapterNameCap) {
     VizD3D11* v = new (std::nothrow) VizD3D11();
     if (!v) return nullptr;
 
-    v->hD3D11 = LoadLibraryW(L"d3d11.dll");
-    v->hD3DCompiler = LoadLibraryW(L"d3dcompiler_47.dll");
+	v->hD3D11 = LoadLibraryExW(L"d3d11.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+	v->hD3DCompiler = LoadLibraryExW(L"d3dcompiler_47.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
     if (!v->hD3D11 || !v->hD3DCompiler) {
         viz_d3d11_destroy(v);
         return nullptr;
@@ -499,7 +499,8 @@ VizD3D11* viz_d3d11_create(char* adapterNameOut, int adapterNameCap) {
 }
 
 int viz_d3d11_render_bgra(VizD3D11* v, const VizFrameData* data, int width, int height, uint8_t* outBGRA, int outStride) {
-    if (!v || !v->ctx || !v->cb || !data || !outBGRA || width < 16 || height < 16 || outStride < width * 4) {
+    if (!v || !v->ctx || !v->cb || !data || !outBGRA ||
+        width < 16 || height < 16 || width > 8192 || height > 8192 || outStride < width * 4) {
         return 0;
     }
     if (!ensureTargets(v, width, height)) {

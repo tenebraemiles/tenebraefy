@@ -596,8 +596,12 @@ func NewWindow(opts Options) *Window {
 		switch event.Type() {
 		case qt.QEvent__WindowStateChange:
 			w.tray.handleWindowStateChange()
+			winVisible := !w.window.IsMinimized() && w.window.IsVisible()
 			if w.visualizer != nil {
-				w.visualizer.setWindowVisible(!w.window.IsMinimized() && w.window.IsVisible())
+				w.visualizer.setWindowVisible(winVisible)
+			}
+			if w.queue != nil {
+				w.queue.setWindowVisible(winVisible)
 			}
 		case qt.QEvent__ThemeChange:
 			kf6.SyncSystemColorScheme()
@@ -1094,7 +1098,8 @@ func (w *Window) handleEvent(ev *daemon.ApiEvent) {
 
 	switch ev.Type {
 	case daemon.ApiEventTypePlaybackReady, daemon.ApiEventTypeMetadata,
-		daemon.ApiEventTypeStopped, daemon.ApiEventTypeShuffleContext, daemon.ApiEventTypeInactive:
+		daemon.ApiEventTypeQueue, daemon.ApiEventTypeStopped,
+		daemon.ApiEventTypeShuffleContext, daemon.ApiEventTypeInactive:
 		w.queue.refresh()
 	}
 }
@@ -1573,6 +1578,9 @@ func (w *Window) applySavedPlaybackPreview(sess model.PlaybackSession) {
 	w.np.setPlaying(false)
 	w.np.shuffle.SetChecked(sess.Shuffle)
 	w.np.setRepeat(sess.RepeatTrack, sess.RepeatContext)
+	if sess.ContextURI != "" {
+		w.queue.warmContextCache(sess.ContextURI)
+	}
 	if sess.Queue != nil && sess.Queue.Current != nil {
 		w.queue.show(sess.Queue)
 	}
@@ -2267,6 +2275,7 @@ func (w *Window) showTracks(heading, contextURI string, owned bool, tracks []mod
 	w.tracks.HorizontalHeader().SetSortIndicator(colNumber, qt.AscendingOrder)
 	w.filter.SetText("")
 	w.rawTracks = tracks
+	w.queue.rememberTracks(tracks)
 	w.applyFilterAndSort()
 	w.tracks.ScrollToTop()
 	w.empty = false
@@ -2275,6 +2284,7 @@ func (w *Window) showTracks(heading, contextURI string, owned bool, tracks []mod
 
 func (w *Window) setRawTracks(tracks []model.Track) {
 	w.rawTracks = tracks
+	w.queue.rememberTracks(tracks)
 	w.applyFilterAndSort()
 }
 
@@ -2483,6 +2493,7 @@ func (w *Window) showTrackContextMenu(track model.Track, contextURI string, remo
 		uri, skip := track.URI, ""
 		if contextURI != "" {
 			uri, skip = contextURI, track.URI
+			w.queue.warmContextCache(contextURI)
 		}
 		w.command(func(e *engine.Engine, ctx context.Context) error { return e.Play(ctx, uri, skip) })
 	})
@@ -2792,6 +2803,7 @@ func (w *Window) showDevicesMenu() {
 // --- Playback helpers ---
 
 func (w *Window) playContext(uri string) {
+	w.queue.warmContextCache(uri)
 	shuffle := w.np.shuffle.IsChecked()
 	w.command(func(e *engine.Engine, ctx context.Context) error {
 		status, err := e.Status(ctx)
@@ -2933,6 +2945,7 @@ func (w *Window) playRow(row int) {
 	uri, skipTo := w.shown[row].URI, ""
 	if w.contextURI != "" {
 		uri, skipTo = w.contextURI, w.shown[row].URI
+		w.queue.warmContextCache(w.contextURI)
 	}
 
 	w.command(func(e *engine.Engine, ctx context.Context) error { return e.Play(ctx, uri, skipTo) })

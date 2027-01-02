@@ -360,6 +360,7 @@ func (p *AppPlayer) loadContextWithQueue(spotCtx *connectpb.Context, skipTo skip
 	// playing carries on until then and may still raise events, so nothing on
 	// the loop may assume Track is set.
 	p.state.clearTrack()
+	p.state.playOrder = nil
 	p.state.player.PrevTracks = nil
 	p.state.player.NextTracks = nil
 	p.state.player.Index = nil
@@ -659,6 +660,7 @@ func (p *AppPlayer) abandonTransfer() {
 	}
 
 	p.state.tracks = nil
+	p.state.playOrder = nil
 	p.state.queueID = 0
 
 	p.state.player.ContextUri = ""

@@ -298,6 +298,14 @@ protected:
         if (!prog_.link()) return;
 
         vao_.create();
+        locRes_   = prog_.uniformLocation("uRes");
+        locTime_  = prog_.uniformLocation("uTime");
+        locBeat_  = prog_.uniformLocation("uBeat");
+        locMode_  = prog_.uniformLocation("uMode");
+        locDark_  = prog_.uniformLocation("uDark");
+        locBars_  = prog_.uniformLocation("uBars");
+        locPeaks_ = prog_.uniformLocation("uPeaks");
+        locWave_  = prog_.uniformLocation("uWave");
         ready_ = true;
     }
 
@@ -315,14 +323,14 @@ protected:
         prog_.bind();
         if (vao_.isCreated()) vao_.bind();
 
-        prog_.setUniformValue("uRes", QVector2D(float(pxW), float(pxH)));
-        prog_.setUniformValue("uTime", frame_.time);
-        prog_.setUniformValue("uBeat", frame_.beat);
-        prog_.setUniformValue("uMode", frame_.mode);
-        prog_.setUniformValue("uDark", frame_.dark);
-        prog_.setUniformValueArray("uBars", frame_.bars, 64, 1);
-        prog_.setUniformValueArray("uPeaks", frame_.peaks, 64, 1);
-        prog_.setUniformValueArray("uWave", frame_.wave, 128, 1);
+        prog_.setUniformValue(locRes_, QVector2D(float(pxW), float(pxH)));
+        prog_.setUniformValue(locTime_, frame_.time);
+        prog_.setUniformValue(locBeat_, frame_.beat);
+        prog_.setUniformValue(locMode_, frame_.mode);
+        prog_.setUniformValue(locDark_, frame_.dark);
+        prog_.setUniformValueArray(locBars_, frame_.bars, 64, 1);
+        prog_.setUniformValueArray(locPeaks_, frame_.peaks, 64, 1);
+        prog_.setUniformValueArray(locWave_, frame_.wave, 128, 1);
 
         glDrawArrays(GL_TRIANGLES, 0, 3);
 
@@ -335,6 +343,14 @@ private:
     QOpenGLVertexArrayObject vao_;
     VizGLFrame frame_;
     std::string rendererName_;
+    int locRes_ = -1;
+    int locTime_ = -1;
+    int locBeat_ = -1;
+    int locMode_ = -1;
+    int locDark_ = -1;
+    int locBars_ = -1;
+    int locPeaks_ = -1;
+    int locWave_ = -1;
     bool ready_ = false;
 };
 

@@ -104,7 +104,12 @@ func (s *localInstanceServer) Close() {
 }
 
 func tryActivateExisting(lockPath string) bool {
-	data, err := os.ReadFile(lockPath)
+	f, err := os.Open(lockPath)
+	if err != nil {
+		return false
+	}
+	data, err := io.ReadAll(io.LimitReader(f, 256))
+	_ = f.Close()
 	if err != nil {
 		return false
 	}

@@ -11,6 +11,7 @@
 #include <QPoint>
 #include <QString>
 #include <QWidget>
+#include <QtLogging>
 
 #include <KAboutApplicationDialog>
 #include <KAboutData>
@@ -25,11 +26,29 @@
 #include <KStatusNotifierItem>
 #include <KStyleManager>
 
+static QtMessageHandler prevMessageHandler = nullptr;
+
+static void tenebraefyQtMessageHandler(QtMsgType type, const QMessageLogContext &ctx, const QString &msg) {
+    // Qt's Wayland QPA plugin emits this harmless warning whenever internal Qt
+    // widgets (such as QDockWidget, QHeaderView, or QSplitter) call grabMouse
+    // on a non-popup window. Forward everything else unchanged.
+    if (type == QtWarningMsg &&
+        msg.contains(QStringLiteral("This plugin supports grabbing the mouse only for popup windows"))) {
+        return;
+    }
+    if (prevMessageHandler) {
+        prevMessageHandler(type, ctx, msg);
+    }
+}
+
 void kf6_init_theme(void) {
     KIconTheme::initTheme();
 }
 
 void kf6_init_style(void) {
+    if (!prevMessageHandler) {
+        prevMessageHandler = qInstallMessageHandler(tenebraefyQtMessageHandler);
+    }
     KStyleManager::initStyle();
 }
 
@@ -110,7 +129,11 @@ void kf6_show_about_dialog(void *parent_qwidget_ptr) {
 
 void kf6_notify(const char *event_id, const char *title, const char *text,
                 const char *icon_name, const unsigned char *png_data, int png_len) {
-    auto *notif = new KNotification(QString::fromUtf8(event_id), KNotification::CloseOnTimeout);
+    // Use KNotification::DefaultEvent so standard KDE event IDs ("notification",
+    // "warning", "error", "catastrophe") resolve against plasma_workspace.notifyrc
+    // without requiring a separate tenebraefy.notifyrc installed on disk.
+    auto *notif = new KNotification(QString::fromUtf8(event_id),
+                                    KNotification::CloseOnTimeout | KNotification::DefaultEvent);
     notif->setTitle(QString::fromUtf8(title));
     notif->setText(QString::fromUtf8(text));
     if (png_data != nullptr && png_len > 0) {

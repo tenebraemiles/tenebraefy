@@ -236,6 +236,11 @@ const (
 	// asks for; the connect-state window (prev + current + next) fits.
 	maxMetaBatch = 100
 
+	// priorityFirstBatch fetches the immediately visible viewport of the
+	// Playing Now panel in a small, low-latency batch before resolving the
+	// rest of the initial maxMetaBatch window.
+	priorityFirstBatch = 25
+
 	// metaPrefetchDelay is how long a window fetch is held back after the
 	// window changes. Skips come in bursts, and each one publishes a snapshot
 	// and then a load; fetching per press would be a request per button.
@@ -275,9 +280,10 @@ type metaFetcher struct {
 	// runs re-arms itself rather than starting another.
 	inFlight atomic.Bool
 
-	// queueInFlight single-flights the priority head fetch for the Playing Now
-	// queue so it never stalls behind slow full-context background sweeps.
-	queueInFlight atomic.Bool
+	// priority serializes fast-path head fetches for the Playing Now queue so
+	// they never stall behind slow full-context background sweeps, and newer
+	// playlists/shuffles replace any waiting job instead of being dropped.
+	priority metaSweepQueue
 
 	sweeps metaSweepQueue
 }
@@ -642,6 +648,33 @@ func effectiveMetaMaxTracks(configured int) int {
 	return defaultMetaMaxTracks
 }
 
+// schedulePriorityPlayOrderMeta kicks off a fast-path metadata fetch for the
+// current track, user queue, and immediate upcoming context tracks as soon as
+// a play order is published — in parallel with audio stream loading.
+func (p *AppPlayer) schedulePriorityPlayOrderMeta(order *tracks.PlayOrder) {
+	if p.meta == nil || order == nil {
+		return
+	}
+
+	uris := make([]string, 0, min(1+len(order.Queue)+len(order.Next), maxMetaBatch))
+	add := func(track *connectpb.ProvidedTrack) {
+		if track != nil && len(uris) < maxMetaBatch {
+			uris = append(uris, track.Uri)
+		}
+	}
+	add(order.Current)
+	for _, t := range order.Queue {
+		add(t)
+	}
+	for _, t := range order.Next {
+		if len(uris) >= maxMetaBatch {
+			break
+		}
+		add(t)
+	}
+	p.schedulePriorityMetaFetch(uris, "play order")
+}
+
 // schedulePriorityMetaFetch resolves the immediate head of uris (up to one
 // batch of maxMetaBatch) right away without waiting behind slow background
 // full-context sweeps, and hands any remaining tail to scheduleMetaSweep.
@@ -649,31 +682,58 @@ func (p *AppPlayer) schedulePriorityMetaFetch(uris []string, label string) {
 	if p.meta == nil || len(uris) == 0 {
 		return
 	}
+	missing := p.meta.cache.missing(uris)
+	if len(missing) == 0 {
+		return
+	}
 
-	headLen := min(len(uris), maxMetaBatch)
-	head := uris[:headLen]
-	tail := uris[headLen:]
+	headLen := min(len(missing), maxMetaBatch)
+	head := missing[:headLen]
+	tail := missing[headLen:]
 
-	if p.meta.queueInFlight.CompareAndSwap(false, true) {
-		p.goDetached(metaFetchTimeout, func(ctx context.Context) {
-			defer p.meta.queueInFlight.Store(false)
-
-			missing := p.meta.cache.missing(head)
-			if len(missing) == 0 {
-				return
-			}
-			cached, err := p.meta.fetchBatch(ctx, missing)
-			if err != nil {
-				p.app.log.WithError(err).Debugf("priority metadata fetch failed for %s", label)
-				return
-			}
-			p.app.log.Debugf("priority-fetched metadata for %d/%d tracks in %s", cached, len(missing), label)
-		})
+	if p.meta.priority.enqueue(metaSweepJob{uris: head, label: label}) {
+		p.runPriorityMetaFetch()
 	}
 
 	if len(tail) > 0 {
 		p.scheduleMetaSweep(tail, label)
 	}
+}
+
+func (p *AppPlayer) runPriorityMetaFetch() {
+	job, ok := p.meta.priority.next()
+	if !ok {
+		return
+	}
+
+	p.goDetached(metaFetchTimeout, func(ctx context.Context) {
+		defer p.runPriorityMetaFetch()
+
+		missing := p.meta.cache.missing(job.uris)
+		if len(missing) == 0 {
+			return
+		}
+
+		// Fetch the immediately visible rows first so the UI paints quickly,
+		// then immediately fetch the rest of the priority window with no sleep.
+		firstLen := min(len(missing), priorityFirstBatch)
+		cached, err := p.meta.fetchBatch(ctx, missing[:firstLen])
+		if err != nil {
+			p.app.log.WithError(err).Debugf("priority metadata fetch failed for %s", job.label)
+			return
+		}
+		if firstLen < len(missing) {
+			rest := p.meta.cache.missing(missing[firstLen:])
+			if len(rest) > 0 {
+				if n, err := p.meta.fetchBatch(ctx, rest); err == nil {
+					cached += n
+				} else {
+					p.app.log.WithError(err).Debugf("priority metadata follow-up fetch failed for %s", job.label)
+				}
+			}
+		}
+		p.app.log.Debugf("priority-fetched metadata for %d/%d tracks in %s", cached, len(missing), job.label)
+	})
 }
 
 // scheduleMetaSweep resolves metadata for the given track URIs detached from

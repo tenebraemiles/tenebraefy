@@ -4,6 +4,8 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -238,5 +240,29 @@ func TestQueueFastHelpers(t *testing.T) {
 	q.hydrateFromLocal(pq)
 	if pq.Current.Name != "Song 1" || pq.Next[0].Name != "Song 2" {
 		t.Errorf("hydrateFromLocal did not fill metadata: current=%+v next=%+v", pq.Current, pq.Next)
+	}
+}
+
+func TestPruneCoverDiskCache(t *testing.T) {
+	dir := t.TempDir()
+	now := time.Now()
+	for i, name := range []string{"old.img", "mid.img", "new.img"} {
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, make([]byte, 50), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		ts := now.Add(time.Duration(i-3) * time.Minute)
+		if err := os.Chtimes(p, ts, ts); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	pruneCoverDiskCache(dir, 2, 120)
+
+	if _, err := os.Stat(filepath.Join(dir, "old.img")); !os.IsNotExist(err) {
+		t.Error("expected oldest file old.img to be pruned")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "new.img")); err != nil {
+		t.Errorf("expected newest file new.img to remain: %v", err)
 	}
 }
