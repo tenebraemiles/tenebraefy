@@ -2400,6 +2400,7 @@ func (w *Window) updateListing() {
 }
 
 func (w *Window) applyView() {
+	w.updateListing()
 	if w.lyricsAction.IsChecked() {
 		w.lyrics.start(w.np.track)
 	} else {
@@ -2415,7 +2416,6 @@ func (w *Window) applyView() {
 	} else {
 		w.visualizer.stop()
 	}
-	w.updateListing()
 }
 
 func (w *Window) alignBottomBar() {

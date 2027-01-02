@@ -11,17 +11,13 @@
 #include <cstdio>
 #include <new>
 
-static const GUID kIID_ID3D11Texture2D = {
-    0x6f15aaf2, 0xd208, 0x4e89, {0x9a, 0xb4, 0x48, 0x95, 0x35, 0xd3, 0x4f, 0x9c}
-};
 static const GUID kIID_IDXGIDevice = {
     0x54ec77fa, 0x1377, 0x44e6, {0x8c, 0x32, 0x88, 0xfd, 0x5f, 0x44, 0xc8, 0x4c}
 };
 
-typedef HRESULT(WINAPI* PFN_D3D11CreateDeviceAndSwapChain)(
+typedef HRESULT(WINAPI* PFN_D3D11CreateDevice)(
     IDXGIAdapter*, D3D_DRIVER_TYPE, HMODULE, UINT,
     const D3D_FEATURE_LEVEL*, UINT, UINT,
-    const DXGI_SWAP_CHAIN_DESC*, IDXGISwapChain**,
     ID3D11Device**, D3D_FEATURE_LEVEL*, ID3D11DeviceContext**);
 
 typedef HRESULT(WINAPI* PFN_D3DCompile)(
@@ -44,7 +40,8 @@ struct VSOut {
 
 VSOut VSMain(uint id : SV_VertexID) {
     VSOut o;
-    float2 p = float2((id == 1) ? 3.0 : -1.0, (id == 2) ? 3.0 : -1.0);
+    // Clockwise fullscreen triangle in NDC: (-1,-1), (-1,3), (3,-1).
+    float2 p = float2((id == 2) ? 3.0 : -1.0, (id == 1) ? 3.0 : -1.0);
     o.pos = float4(p, 0.0, 1.0);
     o.uv  = float2(p.x * 0.5 + 0.5, 0.5 - p.y * 0.5);
     return o;
@@ -311,35 +308,79 @@ struct VizD3D11 {
     HMODULE hD3DCompiler = nullptr;
     ID3D11Device* device = nullptr;
     ID3D11DeviceContext* ctx = nullptr;
-    IDXGISwapChain* swap = nullptr;
+    ID3D11Texture2D* rtTex = nullptr;
+    ID3D11Texture2D* stagingTex = nullptr;
     ID3D11RenderTargetView* rtv = nullptr;
     ID3D11VertexShader* vs = nullptr;
     ID3D11PixelShader* ps = nullptr;
     ID3D11Buffer* cb = nullptr;
+    ID3D11RasterizerState* rs = nullptr;
     int width = 0;
     int height = 0;
 };
 
-static bool createRTV(VizD3D11* v) {
+static void releaseTargets(VizD3D11* v) {
+    if (v->ctx) {
+        v->ctx->OMSetRenderTargets(0, nullptr, nullptr);
+    }
     if (v->rtv) {
         v->rtv->Release();
         v->rtv = nullptr;
     }
-    ID3D11Texture2D* backBuf = nullptr;
-    HRESULT hr = v->swap->GetBuffer(0, kIID_ID3D11Texture2D, reinterpret_cast<void**>(&backBuf));
-    if (FAILED(hr) || !backBuf) return false;
-    hr = v->device->CreateRenderTargetView(backBuf, nullptr, &v->rtv);
-    backBuf->Release();
-    return SUCCEEDED(hr) && v->rtv != nullptr;
+    if (v->stagingTex) {
+        v->stagingTex->Release();
+        v->stagingTex = nullptr;
+    }
+    if (v->rtTex) {
+        v->rtTex->Release();
+        v->rtTex = nullptr;
+    }
+    v->width = 0;
+    v->height = 0;
+}
+
+static bool ensureTargets(VizD3D11* v, int width, int height) {
+    if (v->rtv && v->rtTex && v->stagingTex && v->width == width && v->height == height) {
+        return true;
+    }
+    releaseTargets(v);
+
+    D3D11_TEXTURE2D_DESC td = {};
+    td.Width = static_cast<UINT>(width);
+    td.Height = static_cast<UINT>(height);
+    td.MipLevels = 1;
+    td.ArraySize = 1;
+    td.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+    td.SampleDesc.Count = 1;
+    td.Usage = D3D11_USAGE_DEFAULT;
+    td.BindFlags = D3D11_BIND_RENDER_TARGET;
+
+    if (FAILED(v->device->CreateTexture2D(&td, nullptr, &v->rtTex)) || !v->rtTex) {
+        releaseTargets(v);
+        return false;
+    }
+    if (FAILED(v->device->CreateRenderTargetView(v->rtTex, nullptr, &v->rtv)) || !v->rtv) {
+        releaseTargets(v);
+        return false;
+    }
+
+    D3D11_TEXTURE2D_DESC sd = td;
+    sd.Usage = D3D11_USAGE_STAGING;
+    sd.BindFlags = 0;
+    sd.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    if (FAILED(v->device->CreateTexture2D(&sd, nullptr, &v->stagingTex)) || !v->stagingTex) {
+        releaseTargets(v);
+        return false;
+    }
+
+    v->width = width;
+    v->height = height;
+    return true;
 }
 
 extern "C" {
 
-VizD3D11* viz_d3d11_create(uintptr_t hwnd, int width, int height, char* adapterNameOut, int adapterNameCap) {
-    if (!hwnd) return nullptr;
-    if (width < 16) width = 64;
-    if (height < 16) height = 64;
-
+VizD3D11* viz_d3d11_create(char* adapterNameOut, int adapterNameCap) {
     VizD3D11* v = new (std::nothrow) VizD3D11();
     if (!v) return nullptr;
 
@@ -350,27 +391,14 @@ VizD3D11* viz_d3d11_create(uintptr_t hwnd, int width, int height, char* adapterN
         return nullptr;
     }
 
-    auto fnCreate = reinterpret_cast<PFN_D3D11CreateDeviceAndSwapChain>(
-        reinterpret_cast<void*>(GetProcAddress(v->hD3D11, "D3D11CreateDeviceAndSwapChain")));
+    auto fnCreate = reinterpret_cast<PFN_D3D11CreateDevice>(
+        reinterpret_cast<void*>(GetProcAddress(v->hD3D11, "D3D11CreateDevice")));
     auto fnCompile = reinterpret_cast<PFN_D3DCompile>(
         reinterpret_cast<void*>(GetProcAddress(v->hD3DCompiler, "D3DCompile")));
     if (!fnCreate || !fnCompile) {
         viz_d3d11_destroy(v);
         return nullptr;
     }
-
-    DXGI_SWAP_CHAIN_DESC sd = {};
-    sd.BufferCount = 2;
-    sd.BufferDesc.Width = static_cast<UINT>(width);
-    sd.BufferDesc.Height = static_cast<UINT>(height);
-    sd.BufferDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
-    sd.BufferDesc.RefreshRate.Numerator = 60;
-    sd.BufferDesc.RefreshRate.Denominator = 1;
-    sd.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
-    sd.OutputWindow = reinterpret_cast<HWND>(hwnd);
-    sd.SampleDesc.Count = 1;
-    sd.Windowed = TRUE;
-    sd.SwapEffect = DXGI_SWAP_EFFECT_DISCARD;
 
     D3D_FEATURE_LEVEL levels[] = {
         D3D_FEATURE_LEVEL_11_0,
@@ -382,16 +410,8 @@ VizD3D11* viz_d3d11_create(uintptr_t hwnd, int width, int height, char* adapterN
     HRESULT hr = fnCreate(
         nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, 0,
         levels, 3, D3D11_SDK_VERSION,
-        &sd, &v->swap, &v->device, &chosen, &v->ctx);
-    if (FAILED(hr) || !v->device || !v->ctx || !v->swap) {
-        viz_d3d11_destroy(v);
-        return nullptr;
-    }
-
-    v->width = width;
-    v->height = height;
-
-    if (!createRTV(v)) {
+        &v->device, &chosen, &v->ctx);
+    if (FAILED(hr) || !v->device || !v->ctx) {
         viz_d3d11_destroy(v);
         return nullptr;
     }
@@ -447,6 +467,16 @@ VizD3D11* viz_d3d11_create(uintptr_t hwnd, int width, int height, char* adapterN
         return nullptr;
     }
 
+    D3D11_RASTERIZER_DESC rsd = {};
+    rsd.FillMode = D3D11_FILL_SOLID;
+    rsd.CullMode = D3D11_CULL_NONE;
+    rsd.DepthClipEnable = FALSE;
+    hr = v->device->CreateRasterizerState(&rsd, &v->rs);
+    if (FAILED(hr) || !v->rs) {
+        viz_d3d11_destroy(v);
+        return nullptr;
+    }
+
     // Query GPU adapter description for UI badge.
     if (adapterNameOut && adapterNameCap > 0) {
         adapterNameOut[0] = '\0';
@@ -468,24 +498,13 @@ VizD3D11* viz_d3d11_create(uintptr_t hwnd, int width, int height, char* adapterN
     return v;
 }
 
-void viz_d3d11_resize(VizD3D11* v, int width, int height) {
-    if (!v || !v->swap || width < 16 || height < 16) return;
-    if (width == v->width && height == v->height) return;
-
-    v->ctx->OMSetRenderTargets(0, nullptr, nullptr);
-    if (v->rtv) {
-        v->rtv->Release();
-        v->rtv = nullptr;
+int viz_d3d11_render_bgra(VizD3D11* v, const VizFrameData* data, int width, int height, uint8_t* outBGRA, int outStride) {
+    if (!v || !v->ctx || !v->cb || !data || !outBGRA || width < 16 || height < 16 || outStride < width * 4) {
+        return 0;
     }
-    if (SUCCEEDED(v->swap->ResizeBuffers(0, static_cast<UINT>(width), static_cast<UINT>(height), DXGI_FORMAT_UNKNOWN, 0))) {
-        v->width = width;
-        v->height = height;
-        createRTV(v);
+    if (!ensureTargets(v, width, height)) {
+        return 0;
     }
-}
-
-int viz_d3d11_render(VizD3D11* v, const VizFrameData* data) {
-    if (!v || !v->ctx || !v->rtv || !v->cb || !data) return 0;
 
     D3D11_MAPPED_SUBRESOURCE mapped = {};
     if (FAILED(v->ctx->Map(v->cb, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped))) {
@@ -495,12 +514,13 @@ int viz_d3d11_render(VizD3D11* v, const VizFrameData* data) {
     v->ctx->Unmap(v->cb, 0);
 
     D3D11_VIEWPORT vp = {};
-    vp.Width = static_cast<float>(v->width);
-    vp.Height = static_cast<float>(v->height);
+    vp.Width = static_cast<float>(width);
+    vp.Height = static_cast<float>(height);
     vp.MaxDepth = 1.0f;
 
     v->ctx->OMSetRenderTargets(1, &v->rtv, nullptr);
     v->ctx->RSSetViewports(1, &vp);
+    v->ctx->RSSetState(v->rs);
     v->ctx->IASetInputLayout(nullptr);
     v->ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     v->ctx->VSSetShader(v->vs, nullptr, 0);
@@ -508,18 +528,36 @@ int viz_d3d11_render(VizD3D11* v, const VizFrameData* data) {
     v->ctx->PSSetConstantBuffers(0, 1, &v->cb);
     v->ctx->Draw(3, 0);
 
-    HRESULT hr = v->swap->Present(0, 0);
-    return SUCCEEDED(hr) ? 1 : 0;
+    v->ctx->CopyResource(v->stagingTex, v->rtTex);
+
+    D3D11_MAPPED_SUBRESOURCE readMap = {};
+    if (FAILED(v->ctx->Map(v->stagingTex, 0, D3D11_MAP_READ, 0, &readMap))) {
+        return 0;
+    }
+
+    const int rowBytes = width * 4;
+    const uint8_t* src = static_cast<const uint8_t*>(readMap.pData);
+    if (static_cast<int>(readMap.RowPitch) == outStride && outStride == rowBytes) {
+        std::memcpy(outBGRA, src, static_cast<size_t>(rowBytes) * static_cast<size_t>(height));
+    } else {
+        for (int y = 0; y < height; ++y) {
+            std::memcpy(outBGRA + static_cast<size_t>(y) * static_cast<size_t>(outStride),
+                        src + static_cast<size_t>(y) * static_cast<size_t>(readMap.RowPitch),
+                        static_cast<size_t>(rowBytes));
+        }
+    }
+    v->ctx->Unmap(v->stagingTex, 0);
+    return 1;
 }
 
 void viz_d3d11_destroy(VizD3D11* v) {
     if (!v) return;
     if (v->ctx) v->ctx->ClearState();
+    releaseTargets(v);
+    if (v->rs) v->rs->Release();
     if (v->cb) v->cb->Release();
     if (v->ps) v->ps->Release();
     if (v->vs) v->vs->Release();
-    if (v->rtv) v->rtv->Release();
-    if (v->swap) v->swap->Release();
     if (v->ctx) v->ctx->Release();
     if (v->device) v->device->Release();
     if (v->hD3DCompiler) FreeLibrary(v->hD3DCompiler);

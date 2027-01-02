@@ -123,6 +123,7 @@ func (v *visualizerView) ensureRenderer() {
 	}
 	v.renderer = visualizer.NewRenderer(v.canvasHost)
 	v.canvasLayout.AddWidget(v.renderer.Widget())
+	v.renderer.Widget().Show()
 	v.syncBackendBadge()
 }
 

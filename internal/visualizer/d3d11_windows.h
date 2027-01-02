@@ -1,5 +1,6 @@
-#ifndef TENEBRAEFY_D3D11_H
-#define TENEBRAEFY_D3D11_H
+//go:build windows
+
+#pragma once
 
 #include <stdint.h>
 
@@ -9,7 +10,7 @@ extern "C" {
 
 typedef struct VizD3D11 VizD3D11;
 
-typedef struct {
+typedef struct VizFrameData {
     float resX;
     float resY;
     float time;
@@ -23,13 +24,10 @@ typedef struct {
     float wave[128];
 } VizFrameData;
 
-VizD3D11* viz_d3d11_create(uintptr_t hwnd, int width, int height, char* adapterNameOut, int adapterNameCap);
-void viz_d3d11_resize(VizD3D11* v, int width, int height);
-int  viz_d3d11_render(VizD3D11* v, const VizFrameData* data);
-void viz_d3d11_destroy(VizD3D11* v);
+VizD3D11* viz_d3d11_create(char* adapterNameOut, int adapterNameCap);
+int       viz_d3d11_render_bgra(VizD3D11* v, const VizFrameData* data, int width, int height, uint8_t* outBGRA, int outStride);
+void      viz_d3d11_destroy(VizD3D11* v);
 
 #ifdef __cplusplus
 }
-#endif
-
 #endif
