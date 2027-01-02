@@ -115,7 +115,8 @@ func newVisualizerView(w *Window) *visualizerView {
 	return v
 }
 
-// ensureRenderer initializes the GPU (Direct3D 11 / OpenGL) or software
+// ensureRenderer initializes the preferred GPU (Vulkan/OpenGL on Linux;
+// Direct3D 12/Vulkan/OpenGL on Windows) or software visualizer renderer on demand.
 // renderer lazily the first time the visualizer is actually opened, avoiding
 // startup overhead and native child HWND creation when unused.
 func (v *visualizerView) ensureRenderer() {

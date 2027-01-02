@@ -1,6 +1,6 @@
 // Package visualizer provides a real-time 2048-point FFT psychoacoustic
 // spectrum analyzer and hardware-accelerated GPU visualizer backends
-// (Direct3D 11 on Windows, OpenGL GPU shader on Linux, with a 60 FPS software
+// (Direct3D 12 / Vulkan / OpenGL on Windows, Vulkan / OpenGL on Linux, with a 60 FPS software
 // fallback).
 package visualizer
 

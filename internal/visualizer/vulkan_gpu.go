@@ -1,10 +1,11 @@
-//go:build windows
+//go:build linux || windows
 
 package visualizer
 
 /*
 #cgo CXXFLAGS: -std=c++17
-#include "d3d11_windows.h"
+#cgo linux LDFLAGS: -ldl
+#include "vulkan_gpu.h"
 */
 import "C"
 
@@ -15,24 +16,24 @@ import (
 	qt "github.com/mappu/miqt/qt6"
 )
 
-type d3d11Renderer struct {
+type vulkanRenderer struct {
 	label   *qt.QLabel
-	gpu     *C.VizD3D11
+	gpu     *C.VizVulkan
 	backend string
 	buf     []byte
 }
 
-func newGPURenderer(parent *qt.QWidget) Renderer {
+func newVulkanRenderer(parent *qt.QWidget) Renderer {
 	var nameBuf [256]C.char
-	gpu := C.viz_d3d11_create(&nameBuf[0], 256)
+	gpu := C.viz_vk_create(&nameBuf[0], 256)
 	if gpu == nil {
 		return nil
 	}
 
-	adapter := strings.TrimSpace(C.GoString(&nameBuf[0]))
-	backend := "Direct3D 11"
-	if adapter != "" {
-		backend = "Direct3D 11 · " + adapter
+	devName := strings.TrimSpace(C.GoString(&nameBuf[0]))
+	backend := "Vulkan"
+	if devName != "" {
+		backend = "Vulkan · " + devName
 	}
 
 	lbl := qt.NewQLabel(parent)
@@ -40,17 +41,17 @@ func newGPURenderer(parent *qt.QWidget) Renderer {
 	lbl.SetSizePolicy2(qt.QSizePolicy__Ignored, qt.QSizePolicy__Ignored)
 	lbl.SetMinimumSize2(160, 120)
 
-	return &d3d11Renderer{
+	return &vulkanRenderer{
 		label:   lbl,
 		gpu:     gpu,
 		backend: backend,
 	}
 }
 
-func (r *d3d11Renderer) Widget() *qt.QWidget { return r.label.QWidget }
-func (r *d3d11Renderer) BackendName() string { return r.backend }
+func (r *vulkanRenderer) Widget() *qt.QWidget { return r.label.QWidget }
+func (r *vulkanRenderer) BackendName() string { return r.backend }
 
-func (r *d3d11Renderer) Render(frame *Frame, mode Mode, dark bool) {
+func (r *vulkanRenderer) Render(frame *Frame, mode Mode, dark bool) {
 	if r.gpu == nil || r.label == nil || !r.label.IsVisible() {
 		return
 	}
@@ -63,8 +64,6 @@ func (r *d3d11Renderer) Render(frame *Frame, mode Mode, dark bool) {
 	if dpr <= 0 {
 		dpr = 1
 	}
-	// Render cleanly at physical HiDPI resolution (capped at 1.5x so 4K
-	// windows stay well below 1 ms per frame for GPU->Qt presentation).
 	renderDPR := min(dpr, 1.5)
 	pxW := max(int(float64(w)*renderDPR+0.5), 16)
 	pxH := max(int(float64(h)*renderDPR+0.5), 16)
@@ -76,7 +75,7 @@ func (r *d3d11Renderer) Render(frame *Frame, mode Mode, dark bool) {
 		r.buf = r.buf[:need]
 	}
 
-	var data C.VizFrameData
+	var data C.VizVulkanFrameData
 	data.resX = C.float(pxW)
 	data.resY = C.float(pxH)
 	data.time = C.float(frame.Time)
@@ -93,7 +92,7 @@ func (r *d3d11Renderer) Render(frame *Frame, mode Mode, dark bool) {
 		data.wave[i] = C.float(frame.Wave[i])
 	}
 
-	ok := C.viz_d3d11_render_bgra(
+	ok := C.viz_vk_render_bgra(
 		r.gpu,
 		&data,
 		C.int(pxW),
@@ -113,20 +112,20 @@ func (r *d3d11Renderer) Render(frame *Frame, mode Mode, dark bool) {
 	r.label.SetPixmap(pix)
 }
 
-func (r *d3d11Renderer) Close() {
+func (r *vulkanRenderer) Close() {
 	if r.gpu != nil {
-		C.viz_d3d11_destroy(r.gpu)
+		C.viz_vk_destroy(r.gpu)
 		r.gpu = nil
 	}
 	r.buf = nil
 }
 
-func vizCreateForTest(nameBuf *[256]byte) *C.VizD3D11 {
-	return C.viz_d3d11_create((*C.char)(unsafe.Pointer(&nameBuf[0])), 256)
+func vizVulkanCreateForTest(nameBuf *[256]byte) *C.VizVulkan {
+	return C.viz_vk_create((*C.char)(unsafe.Pointer(&nameBuf[0])), 256)
 }
 
-func vizRenderForTest(gpu *C.VizD3D11, frame *Frame, mode Mode, dark bool, w, h int, buf []byte) bool {
-	var data C.VizFrameData
+func vizVulkanRenderForTest(gpu *C.VizVulkan, frame *Frame, mode Mode, dark bool, w, h int, buf []byte) bool {
+	var data C.VizVulkanFrameData
 	data.resX = C.float(w)
 	data.resY = C.float(h)
 	data.time = C.float(frame.Time)
@@ -142,9 +141,9 @@ func vizRenderForTest(gpu *C.VizD3D11, frame *Frame, mode Mode, dark bool, w, h 
 	for i := 0; i < WavePoints; i++ {
 		data.wave[i] = C.float(frame.Wave[i])
 	}
-	return C.viz_d3d11_render_bgra(gpu, &data, C.int(w), C.int(h), (*C.uint8_t)(unsafe.Pointer(&buf[0])), C.int(w*4)) != 0
+	return C.viz_vk_render_bgra(gpu, &data, C.int(w), C.int(h), (*C.uint8_t)(unsafe.Pointer(&buf[0])), C.int(w*4)) != 0
 }
 
-func vizDestroyForTest(gpu *C.VizD3D11) {
-	C.viz_d3d11_destroy(gpu)
+func vizVulkanDestroyForTest(gpu *C.VizVulkan) {
+	C.viz_vk_destroy(gpu)
 }

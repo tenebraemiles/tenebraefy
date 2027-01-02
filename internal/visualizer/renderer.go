@@ -12,9 +12,12 @@ type Renderer interface {
 }
 
 // NewRenderer creates the best available hardware-accelerated visualizer
-// renderer for the current platform (Direct3D 11 on Windows, OpenGL GPU shader
-// on Linux), automatically falling back to a 60 FPS QPainter software renderer
-// if no hardware GPU is available.
+// renderer for the current platform:
+//   - Linux:   Vulkan -> OpenGL -> Software
+//   - Windows: Direct3D 12 -> Vulkan -> OpenGL -> Software
+//
+// Automatically falls back to a 60 FPS QPainter software renderer if no
+// hardware GPU backend is available.
 func NewRenderer(parent *qt.QWidget) Renderer {
 	if r := newGPURenderer(parent); r != nil {
 		return r

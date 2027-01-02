@@ -1,11 +1,11 @@
-//go:build linux
+//go:build linux || windows
 
 package visualizer
 
 /*
 #cgo pkg-config: Qt6OpenGLWidgets Qt6OpenGL Qt6Widgets Qt6Gui Qt6Core
 #cgo CXXFLAGS: -std=c++17
-#include "gl_linux.h"
+#include "gl_gpu.h"
 */
 import "C"
 
@@ -16,12 +16,15 @@ import (
 	qt "github.com/mappu/miqt/qt6"
 )
 
-type glLinuxRenderer struct {
+type glRenderer struct {
 	ptr    unsafe.Pointer
 	widget *qt.QWidget
 }
 
-func newGPURenderer(parent *qt.QWidget) Renderer {
+func newOpenGLRenderer(parent *qt.QWidget) Renderer {
+	if C.viz_gl_available() == 0 {
+		return nil
+	}
 	var p unsafe.Pointer
 	if parent != nil {
 		p = parent.UnsafePointer()
@@ -30,15 +33,15 @@ func newGPURenderer(parent *qt.QWidget) Renderer {
 	if ptr == nil {
 		return nil
 	}
-	return &glLinuxRenderer{
+	return &glRenderer{
 		ptr:    ptr,
 		widget: qt.UnsafeNewQWidget(ptr),
 	}
 }
 
-func (r *glLinuxRenderer) Widget() *qt.QWidget { return r.widget }
+func (r *glRenderer) Widget() *qt.QWidget { return r.widget }
 
-func (r *glLinuxRenderer) BackendName() string {
+func (r *glRenderer) BackendName() string {
 	if r.ptr == nil {
 		return "OpenGL GPU"
 	}
@@ -54,7 +57,7 @@ func (r *glLinuxRenderer) BackendName() string {
 	return "OpenGL GPU · " + name
 }
 
-func (r *glLinuxRenderer) Render(frame *Frame, mode Mode, dark bool) {
+func (r *glRenderer) Render(frame *Frame, mode Mode, dark bool) {
 	if r.ptr == nil || r.widget == nil || !r.widget.IsVisible() {
 		return
 	}
@@ -75,7 +78,7 @@ func (r *glLinuxRenderer) Render(frame *Frame, mode Mode, dark bool) {
 	C.viz_gl_update(r.ptr, &f)
 }
 
-func (r *glLinuxRenderer) Close() {
+func (r *glRenderer) Close() {
 	// Owned by the parent Qt layout/widget hierarchy.
 	r.ptr = nil
 }

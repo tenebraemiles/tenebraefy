@@ -1,12 +1,13 @@
-//go:build linux
+//go:build linux || windows
 
-#include "gl_linux.h"
+#include "gl_gpu.h"
 
-#include <QOpenGLWidget>
+#include <QOffscreenSurface>
+#include <QOpenGLContext>
 #include <QOpenGLFunctions>
 #include <QOpenGLShaderProgram>
 #include <QOpenGLVertexArrayObject>
-#include <QOpenGLContext>
+#include <QOpenGLWidget>
 #include <QSurfaceFormat>
 #include <QVector2D>
 #include <QWidget>
@@ -355,6 +356,25 @@ private:
 };
 
 extern "C" {
+
+int viz_gl_available(void) {
+    QOpenGLContext ctx;
+    if (!ctx.create()) {
+        return 0;
+    }
+    QOffscreenSurface surf;
+    surf.setFormat(ctx.format());
+    surf.create();
+    if (!surf.isValid() || !ctx.makeCurrent(&surf)) {
+        return 0;
+    }
+    const QSurfaceFormat fmt = ctx.format();
+    const bool ok = ctx.isOpenGLES()
+        ? (fmt.majorVersion() >= 3)
+        : (fmt.majorVersion() > 3 || (fmt.majorVersion() == 3 && fmt.minorVersion() >= 3));
+    ctx.doneCurrent();
+    return ok ? 1 : 0;
+}
 
 void* viz_gl_create(void* parentWidget) {
     return new VizGLWidget(static_cast<QWidget*>(parentWidget));

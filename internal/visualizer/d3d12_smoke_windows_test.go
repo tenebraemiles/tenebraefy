@@ -7,13 +7,13 @@ import (
 	"testing"
 )
 
-func TestD3D11OffscreenGPUShaderRender(t *testing.T) {
+func TestD3D12OffscreenGPUShaderRender(t *testing.T) {
 	var nameBuf [256]byte
-	gpu := vizCreateForTest(&nameBuf)
+	gpu := vizD3D12CreateForTest(&nameBuf)
 	if gpu == nil {
-		t.Skip("no hardware Direct3D 11 device available in this environment")
+		t.Skip("no hardware Direct3D 12 device available in this environment")
 	}
-	defer vizDestroyForTest(gpu)
+	defer vizD3D12DestroyForTest(gpu)
 
 	a := NewAnalyzer()
 	pcm := make([]float32, FFTSize)
@@ -34,8 +34,8 @@ func TestD3D11OffscreenGPUShaderRender(t *testing.T) {
 	const w, h = 640, 360
 	buf := make([]byte, w*h*4)
 	for _, mode := range []Mode{ModeNeonBars, ModeAuroraWave, ModeEclipseRadial} {
-		if !vizRenderForTest(gpu, &frame, mode, true, w, h, buf) {
-			t.Fatalf("mode %d: viz_d3d11_render_bgra failed", mode)
+		if !vizD3D12RenderForTest(gpu, &frame, mode, true, w, h, buf) {
+			t.Fatalf("mode %d: viz_d3d12_render_bgra failed", mode)
 		}
 		var bright int
 		for i := 0; i < len(buf); i += 4 {
